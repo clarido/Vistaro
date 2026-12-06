@@ -30,7 +30,19 @@
     ],
     "locale": "en"
   },
+  "cta": {
+    "label": "Get started",
+    "url": "/start.html",
+    "target": "top"
+  },
   "scenarios": [
+    {
+      "slug": "try-it",
+      "dir": "demo",
+      "label": "Try it yourself",
+      "blurb": "Draft a proposal response by clicking each step, the way you would in the app.",
+      "interactive": true
+    },
     {
       "slug": "draft-response",
       "dir": "demo",

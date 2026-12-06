@@ -47,9 +47,36 @@
     "stepsDuration": "{n} étapes · {s} s",
     "loadingTitle": "Chargement…",
     "replayScenario": "Revoir",
-    "stepError": "Cette étape n’a pas pu s’exécuter : {m}"
+    "stepError": "Cette étape n’a pas pu s’exécuter : {m}",
+    "contextMany": "Visite guidée · {n} scénarios",
+    "restTitle": "Choisissez un scénario",
+    "restBody": "Choisissez-en un dans la liste : il se joue ici, étape par étape.",
+    "loadErrorTitle": "Cette visite n’a pas pu être chargée",
+    "loadErrorBody": "{m} — la page doit être servie en http(s), pas ouverte depuis le disque.",
+    "nextScenario": "Scénario suivant : {label}",
+    "copyStepLink": "Copier le lien vers cette étape",
+    "linkCopied": "Lien copié",
+    "completed": "Terminé",
+    "progressCount": "{n} sur {total} terminés",
+    "clickHint": "Cliquez sur la zone mise en évidence pour continuer.",
+    "hotspotAria": "Faire cette étape : {title}",
+    "playForMe": "Jouer pour moi",
+    "smallScreenTitle": "Plus lisible sur un grand écran",
+    "smallScreenBody": "Les scénarios sont composés pour un grand écran ; à cette taille, l’écran du produit serait illisible. Ouvrez la visite sur un ordinateur pour la suivre."
+  },
+  "cta": {
+    "label": "Commencer",
+    "url": "/fr/start.html",
+    "target": "top"
   },
   "scenarios": [
+    {
+      "slug": "essayer",
+      "dir": "demo/locales/fr",
+      "label": "Essayez vous-même",
+      "blurb": "Rédigez une réponse en cliquant vous-même chaque étape, comme dans l’application.",
+      "interactive": true
+    },
     {
       "slug": "draft-response",
       "dir": "demo/locales/fr",

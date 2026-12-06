@@ -34,12 +34,24 @@ function writeCatalog(name: string, catalog: any): string {
     return file;
 }
 
-/** Build quietly: the build's own console output is not what these tests are about. */
+/**
+ * Build quietly: the build's own console output is not what these tests are about. `tour` reports a
+ * failed scenario through process.exitCode, which the test runner ALSO sets when any earlier test
+ * fails -- so the code is cleared for the build and restored after, and only this build's own
+ * failure fails this assert. (Read as-is, one red test anywhere above turned every later build red.)
+ */
 async function build(file: string, options: { embed?: boolean } = {}): Promise<void> {
     const log = console.log, err = console.error;
+    const earlier = process.exitCode;
+    process.exitCode = 0;
+    let mine: typeof process.exitCode;
     console.log = () => {}; console.error = () => {};
-    try { await tourCommand(file, options); } finally { console.log = log; console.error = err; }
-    assert.ok(!process.exitCode, `tour ${path.basename(file)} built without failures`);
+    try { await tourCommand(file, options); } finally {
+        console.log = log; console.error = err;
+        mine = process.exitCode;
+        process.exitCode = earlier;
+    }
+    assert.ok(!mine, `tour ${path.basename(file)} built without failures`);
 }
 
 const basic = (extra: any = {}) => ({ slug: 'basic', dir: screen, label: 'Basic', ...extra });
