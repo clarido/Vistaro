@@ -31,7 +31,7 @@ jobs:
   release:
     needs: test
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # pinned: ubuntu-latest became 26.04, which Playwright's Chromium does not support yet (npm ci fails in postinstall)
     timeout-minutes: 15
     permissions:
       contents: read
@@ -62,7 +62,7 @@ jobs:
 
   deploy-website:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # pinned: ubuntu-latest became 26.04, which Playwright's Chromium does not support yet (npm ci fails in postinstall)
     timeout-minutes: 20
     concurrency:
       group: deploy-website
@@ -200,7 +200,7 @@ jobs:
           echo "Deployed https://vistaro.dev from ${GITHUB_SHA:0:7}: $files files, $size, demos $demos." >> "$GITHUB_STEP_SUMMARY"
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # pinned: ubuntu-latest became 26.04, which Playwright's Chromium does not support yet (npm ci fails in postinstall)
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
