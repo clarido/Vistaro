@@ -321,6 +321,7 @@ const NOT_REPO_REFS: ReadonlyArray<NotRepoRef> = [
     { token: 'anim.config.json', why: 'the 2.x timeline name, quoted in the upgrade table: 3.0 deliberately no longer has it' },
     { token: 'anim.manifest.json', why: 'the 2.x manifest name, quoted in the upgrade table: 3.0 deliberately no longer has it' },
     { token: 'anim-tour.js', why: 'the 2.x custom-element script name, quoted in the upgrade table: 3.0 ships vistaro-tour.js instead' },
+    { token: 'analytics/', why: 'generated: the folder `tour` copies a catalog\'s analytics.scripts into, inside outputDir' },
     { token: 'animated.html', why: 'generated: build output (a full copy of runtime.js each time)' },
     { token: 'ask-anything-en-mobile.mp4', why: 'illustration: a device-expanded reel filename from the catalog docs' },
     { token: 'assets/', why: 'generated: the guide assets directory' },

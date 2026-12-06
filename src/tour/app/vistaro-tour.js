@@ -19,17 +19,19 @@
  *   - device: picks the desktop or mobile page from the HOST's viewport, which is the only place
  *     the real width is known, and re-picks when a rotation crosses the breakpoint;
  *   - prefers-reduced-motion: never autoplays;
- *   - events: `tourstep`, `tourend`, `tourready`, `tourerror` on the element, for analytics.
+ *   - events: `tourstep`, `tourend`, `tourready`, `tourerror`, `tourcta` on the element, for analytics.
  *
  * Attributes: src (tour root, required), scenario (required), device (auto|desktop|mobile),
- * autoplay (none|inview|immediate), height (initial px before the page reports its own).
- * Methods: play(), pause(), restart(), next(), prev(), goto(i).
+ * autoplay (none|inview|immediate), height (initial px before the page reports its own),
+ * step (open on this step: its id, or its 1-based number as the ticks count them).
+ * Methods: play(), pause(), restart(), next(), prev(), goto(i) -- a number is a raw step index, a
+ * string is a step id or number like the `step` attribute.
  */
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
 const PHONE = matchMedia('(max-width: 768px)');
 
 class VistaroTour extends HTMLElement {
-    static get observedAttributes() { return ['src', 'scenario', 'device', 'autoplay', 'height']; }
+    static get observedAttributes() { return ['src', 'scenario', 'device', 'autoplay', 'height', 'step']; }
 
     connectedCallback() {
         // Only the DOM is built once. Everything else is re-established on every connect: moving an
@@ -94,6 +96,8 @@ class VistaroTour extends HTMLElement {
         // normal shape for a framework-created element, and treating that as "not a change" left the
         // element a blank frame for good.
         if (this._frame && before !== after && (name === 'src' || name === 'scenario' || name === 'device')) this._reload();
+        // A step changed on a loaded tour seeks there; before `ready` it is read when ready comes.
+        else if (name === 'step' && before !== after && after && this._ready) this._send('goto', { step: after });
     }
 
     _reload() {
@@ -201,10 +205,13 @@ class VistaroTour extends HTMLElement {
             // so the decision to play is taken here rather than when the element scrolled in.
             // The queued commands go first, in order (goto then play), and autoplay only applies
             // when the host queued nothing of its own.
+            // The `step` attribute lands first, so an autoplay or a queued play continues FROM it.
+            const step = this.getAttribute('step');
+            if (step) this._send('goto', { step });
             for (const p of pending) this._send(p.type, p.extra);
             if (!pending.length && (mode === 'immediate' || (mode === 'inview' && this._onScreen))) this._send('play');
         }
-        const map = { ready: 'tourready', step: 'tourstep', end: 'tourend', error: 'tourerror' };
+        const map = { ready: 'tourready', step: 'tourstep', end: 'tourend', error: 'tourerror', cta: 'tourcta' };
         const name = map[d.type];
         if (name) this.dispatchEvent(new CustomEvent(name, { detail: d, bubbles: true }));
     }
@@ -214,7 +221,7 @@ class VistaroTour extends HTMLElement {
     restart() { this._send('restart'); }
     next() { this._send('next'); }
     prev() { this._send('prev'); }
-    goto(index) { this._send('goto', { index }); }
+    goto(where) { this._send('goto', typeof where === 'string' ? { step: where } : { index: where }); }
 }
 
 if (!customElements.get('vistaro-tour')) customElements.define('vistaro-tour', VistaroTour);

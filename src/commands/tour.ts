@@ -16,6 +16,10 @@ export interface TourScenario {
     group?: string;
     /** A timeline other than <dir>/vistaro.config.json, so one screen can carry several scenarios. */
     config?: string;
+    /** Click-through: the visitor performs each click/focus/type/hover step on a hotspot. */
+    interactive?: boolean;
+    /** The call to action shown when this scenario ends; `false` withdraws the tour-wide one. */
+    cta?: TourCta | false;
     cursor?: string;
     locale?: string;
     /** Which form factors to build. Each becomes its own page, because `only`/`mobile`/`desktop`
@@ -26,11 +30,26 @@ export interface TourScenario {
     resolvedConfig?: string;
 }
 
+/** A call to action offered at the end of a scenario. `url` is http(s) or relative, never a script. */
+export interface TourCta {
+    label: string;
+    url: string;
+    /** Where the link opens: "top" (leave the tour; the full shell's default) or "blank" (a new tab;
+     *  the embed's default, since leaving the host page is the host's call). */
+    target?: 'top' | 'blank';
+}
+
 export interface TourCatalog {
     outputDir?: string;
+    /** The tour-wide call to action; a scenario may override it or withdraw it with `false`. */
+    cta?: TourCta;
+    /** Self-hosted measurement: `beacon` receives every tour event as JSON (sendBeacon), and
+     *  `scripts` are local files loaded by the shell, which subscribe to the `vistaro:tour` event. */
+    analytics?: { beacon?: string; scripts?: string[] };
     /** url: where the shell's brand links (a shared tour link's way home); only http(s) or relative. */
     product?: { name?: string; tagline?: string; accent?: string; url?: string };
-    rail?: { title?: string; subtitle?: string };
+    /** progress: false stops the shell remembering finished scenarios (default on, browser-local). */
+    rail?: { title?: string; subtitle?: string; progress?: boolean };
     groups?: { id: string; label: string }[];
     /** Chrome-string overrides for the shell (step eyebrow, transport titles, rest and error copy).
      *  The shell ships English defaults; a catalog whose content is French overrides them here so
@@ -48,6 +67,8 @@ export interface TourCatalog {
         width?: number; height?: number;
         mobile?: { width?: number; height?: number };
         cursor?: string; locale?: string; devices?: DeviceKind[];
+        /** Click-through for every scenario that does not say otherwise. */
+        interactive?: boolean;
     };
     scenarios: TourScenario[];
 }
@@ -113,6 +134,51 @@ function checkStringMap(raw: any, field: string, problems: string[]): void {
     }
 }
 
+/** What the build wrote under analytics/, so the next build removes exactly that and nothing else. */
+const ANALYTICS_RECORD = '.vistaro-tour-analytics.json';
+
+/** A web or relative address, never a script: the same rule the shell applies to product.url. */
+const SAFE_URL = /^(https?:\/\/|\/|\.\.?\/)/i;
+
+/** A CTA must be clickable and safe; a bad one is a build error naming where it sits. */
+function checkCta(value: any, where: string, problems: string[], allowFalse: boolean): void {
+    if (value === undefined) return;
+    if (value === false && allowFalse) return;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        problems.push(`${where}: "cta" must be { "label": "...", "url": "..." }${allowFalse ? ' or false' : ''}`);
+        return;
+    }
+    if (typeof value.label !== 'string' || !value.label.trim()) problems.push(`${where}: cta.label must be a non-empty string`);
+    if (typeof value.url !== 'string' || !SAFE_URL.test(value.url.trim())) problems.push(`${where}: cta.url must be an http(s) or relative address (got ${JSON.stringify(value.url)})`);
+    if (value.target !== undefined && value.target !== 'top' && value.target !== 'blank') problems.push(`${where}: cta.target must be "top" or "blank"`);
+}
+
+/** Analytics scripts are the author's own files: inside the catalog's directory, and JavaScript. */
+function checkAnalytics(raw: any, catalogDir: string, problems: string[]): void {
+    const a = raw.analytics;
+    if (a === undefined) return;
+    if (!a || typeof a !== 'object' || Array.isArray(a)) { problems.push('"analytics" must be an object ({ "beacon": "...", "scripts": [...] })'); return; }
+    if (a.beacon !== undefined && (typeof a.beacon !== 'string' || !/^(https?:\/\/|\/)/i.test(a.beacon.trim()))) {
+        problems.push(`analytics.beacon must be an http(s) URL or an absolute path on the tour's host (got ${JSON.stringify(a.beacon)})`);
+    }
+    if (a.scripts === undefined) return;
+    if (!Array.isArray(a.scripts)) { problems.push('analytics.scripts must be an array of paths relative to the catalog'); return; }
+    for (const rel of a.scripts) {
+        if (typeof rel !== 'string' || !rel.trim()) { problems.push('analytics.scripts: every entry must be a path relative to the catalog'); continue; }
+        const full = path.resolve(catalogDir, rel);
+        // Resolved through symlinks: a link inside the catalog's directory pointing elsewhere would
+        // otherwise publish whatever it points at.
+        let real = full;
+        try { real = path.join(fs.realpathSync(path.dirname(full)), path.basename(full)); if (fs.existsSync(full)) real = fs.realpathSync(full); } catch { /* reported as not found below */ }
+        let base = catalogDir;
+        try { base = fs.realpathSync(catalogDir); } catch { /* keep it */ }
+        const back = path.relative(base, real);
+        if (back.startsWith('..') || path.isAbsolute(back)) problems.push(`analytics.scripts: ${rel} is outside the catalog's directory`);
+        else if (!/\.m?js$/i.test(full)) problems.push(`analytics.scripts: ${rel} is not a .js file`);
+        else if (!fs.existsSync(full)) problems.push(`analytics.scripts: ${rel} not found`);
+    }
+}
+
 export function readTourCatalog(file: string): { catalog: TourCatalog; dir: string } {
     if (!fs.existsSync(file)) throw new Error(`catalog not found: ${displayPath(file)}`);
     let raw: any;
@@ -140,6 +206,10 @@ export function readTourCatalog(file: string): { catalog: TourCatalog; dir: stri
     // break the chrome at render time, so the shape is checked here where the message can name the key.
     checkStringMap(raw, 'strings', problems);
     checkStringMap(raw, 'theme', problems);
+    checkCta(raw.cta, 'catalog', problems, false);
+    checkAnalytics(raw, catalogDir, problems);
+    if (raw.rail?.progress !== undefined && typeof raw.rail.progress !== 'boolean') problems.push('rail.progress must be true or false');
+    if (raw.defaults?.interactive !== undefined && typeof raw.defaults.interactive !== 'boolean') problems.push('defaults.interactive must be true or false');
     // One brand for the videos and the tours: where the brand kit and the shell's tokens overlap
     // (accent, font), the brand seeds the theme and an explicit theme value still wins. Absent, the
     // catalog builds exactly as before.
@@ -172,6 +242,8 @@ export function readTourCatalog(file: string): { catalog: TourCatalog; dir: stri
         if (s.group && !groups.some((g: any) => g.id === s.group)) {
             problems.push(`${where} is in group "${s.group}", which no entry of "groups" declares`);
         }
+        checkCta(s.cta, where, problems, true);
+        if (s.interactive !== undefined && typeof s.interactive !== 'boolean') problems.push(`${where}: "interactive" must be true or false`);
         if (s.locale !== undefined && !isLocaleCode(s.locale)) problems.push(`${where}: "locale" must be a locale code such as "fr" or "pt-BR"`);
         // An empty array is not "use the default": it survives the `?? defaults` fallback, builds
         // zero pages, and leaves an entry in tours.json with no variants -- which the shell then
@@ -196,6 +268,11 @@ export function readTourCatalog(file: string): { catalog: TourCatalog; dir: stri
 
     if (problems.length) {
         throw new Error(`${displayPath(file)}:\n  ${problems.join('\n  ')}`);
+    }
+    // The url the shell renders must be the url that was validated: the shell tests it untrimmed,
+    // so " https://..." would pass here and then draw no button at all.
+    for (const c of [raw.cta, ...raw.scenarios.map((s: any) => s.cta)]) {
+        if (c && typeof c === 'object') { c.url = c.url.trim(); c.label = c.label.trim(); }
     }
     return { catalog: raw as TourCatalog, dir: catalogDir };
 }
@@ -278,7 +355,52 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
     // load-failure path -- everything that happens before tours.json can arrive -- must speak the
     // catalog's language, not the shell's English defaults. `<` is escaped so a string containing
     // `</script>` in the catalog cannot break out of the inline island.
-    const chrome = JSON.stringify({ locale: catalog.defaults?.locale, strings: catalog.strings || {}, theme: catalog.theme || {} }).replace(/</g, '\\u003c');
+    // `cta` tells Vistaro Cloud's viewer script, which reads this island at boot, that the shell draws
+    // its own call to action -- so the page never shows two. Added only when true, so a catalog
+    // without one keeps its pages byte-identical.
+    const anyCta = !!catalog.cta || catalog.scenarios.some(s => !!s.cta);
+    const chrome = JSON.stringify({ locale: catalog.defaults?.locale, strings: catalog.strings || {}, theme: catalog.theme || {}, ...(anyCta ? { cta: true } : {}) }).replace(/</g, '\\u003c');
+    // Analytics scripts are copied under analytics/, keeping their catalog-relative path so two
+    // files with one basename cannot collide. outputDir may sit inside a site that has an analytics/
+    // folder of its own, so the build removes only the files a previous build recorded writing
+    // (ANALYTICS_RECORD), never the folder: a script dropped from the catalog stops being served,
+    // and nothing the build did not write is touched.
+    const scripts = catalog.analytics?.scripts || [];
+    for (const rel of scripts) {
+        const back = path.relative(outDir, path.resolve(catalogDir, rel));
+        if (!back.startsWith('..') && !path.isAbsolute(back)) {
+            throw new Error(`analytics.scripts: ${rel} is inside the output directory, which the build rewrites; keep it beside the catalog instead`);
+        }
+    }
+    const analyticsDir = path.join(outDir, 'analytics');
+    const record = path.join(analyticsDir, ANALYTICS_RECORD);
+    if (fs.existsSync(record)) {
+        let written: string[] = [];
+        try { written = JSON.parse(fs.readFileSync(record, 'utf8')); } catch { written = []; }
+        for (const served of Array.isArray(written) ? written : []) {
+            const file = path.resolve(outDir, String(served));
+            const back = path.relative(analyticsDir, file);
+            if (back.startsWith('..') || path.isAbsolute(back)) continue;   // a tampered record names nothing outside
+            fs.rmSync(file, { force: true });
+            // Prune the folders the copy created, up to analytics/ itself, while they are empty.
+            for (let d = path.dirname(file); d.startsWith(analyticsDir); d = path.dirname(d)) {
+                try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d); } catch { break; }
+                if (d === analyticsDir) break;
+            }
+        }
+        fs.rmSync(record, { force: true });
+        try { if (!fs.readdirSync(analyticsDir).length) fs.rmdirSync(analyticsDir); } catch { /* gone or in use */ }
+    }
+    const scriptTags: string[] = [];
+    const served: string[] = [];
+    for (const rel of scripts) {
+        const at = 'analytics/' + relPosix(catalogDir, path.resolve(catalogDir, rel));
+        fs.mkdirSync(path.dirname(path.join(outDir, at)), { recursive: true });
+        fs.copyFileSync(path.resolve(catalogDir, rel), path.join(outDir, at));
+        served.push(at);
+        scriptTags.push(`\n  <script src="${escapeHtml(at)}"></script>`);
+    }
+    if (served.length) fs.writeFileSync(record, JSON.stringify(served), 'utf8');
     for (const f of APP_FILES) {
         const dst = path.join(outDir, f);
         if (f === 'index.html') {
@@ -287,7 +409,7 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
             // the embed fill below dodges with `fill`).
             const baked = fs.readFileSync(path.join(APP_DIR, f), 'utf8').replace(
                 '<script src="app.js"></script>',
-                () => `<script>window.__TOUR_CHROME__ = ${chrome};</script>\n  <script src="app.js"></script>`,
+                () => `<script>window.__TOUR_CHROME__ = ${chrome};</script>\n  <script src="app.js"></script>${scriptTags.join('')}`,
             );
             // The replacement keys on the template's exact markup; if the shell template changes,
             // fail loudly instead of silently shipping a page whose first paint is English.
@@ -321,6 +443,7 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
         const indexPath = path.join(srcDir, 'index.html');
         try {
             const devices = s.devices ?? catalog.defaults?.devices ?? (['desktop'] as DeviceKind[]);
+            const interactive = s.interactive ?? catalog.defaults?.interactive ?? false;
             const pageDir = path.join(outDir, 'scenarios', s.slug);
             fs.mkdirSync(pageDir, { recursive: true });
             // Media is shared by every device page of a scenario, so it is copied once per scenario
@@ -356,8 +479,12 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
                 const vp = device === 'mobile'
                     ? resolveViewport({ device, width: catalog.defaults?.mobile?.width, height: catalog.defaults?.mobile?.height })
                     : resolveViewport({ device, width: catalog.defaults?.width, height: catalog.defaults?.height });
+                // Click-through hides the fake cursor unless the scenario asks for one: the visitor has
+                // their own pointer, and a second one parked "pressed" on the target reads as a click
+                // that already happened.
                 const html = buildTourPage(fs.readFileSync(indexPath, 'utf8'), timeline, {
-                    cursor: s.cursor ?? catalog.defaults?.cursor ?? timeline.meta.cursor,
+                    cursor: s.cursor ?? (interactive ? 'none' : catalog.defaults?.cursor ?? timeline.meta.cursor),
+                    interactive,
                 });
                 // The device is in the FILE name, never implied: an unsuffixed pair would have the
                 // second build silently overwrite the first, leaving a desktop page in a phone frame.
@@ -405,7 +532,9 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
                         .replace(/__AUTOPLAY__/g, fill('none'))
                         .replace(/__ORIGIN__/g, fill(escapeHtml(options.embedOrigin || '*')))
                         .replace(/__CHROME__/g, fill(chrome))
-                        .replace(/__TITLE__/g, fill(escapeHtml(label || s.slug))), 'utf8');
+                        .replace(/__TITLE__/g, fill(escapeHtml(label || s.slug)))
+                        // The team's analytics tags subscribe to the event stream in embeds too.
+                        .replace('<script src="app.js"></script>', () => '<script src="app.js"></script>' + scriptTags.join('')), 'utf8');
                     embedFiles.add(file);
                 }
                 // The snippet is per scenario, not per device: it picks the variant itself, because
@@ -417,7 +546,12 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
                 console.log(`  ${''.padEnd(20)} ${'embed'.padEnd(8)} ${devices.map(d => `embed-${s.slug}-${d}.html`).join(' · ')} + ${snippet}`);
             }
 
-            scenarios.push({ slug: s.slug, label: label || s.slug, blurb: s.blurb || '', group: s.group, devices, variants });
+            scenarios.push({
+                slug: s.slug, label: label || s.slug, blurb: s.blurb || '', group: s.group, devices, variants,
+                // Both only when set, so a catalog without them keeps a byte-identical tours.json.
+                ...(interactive ? { interactive: true } : {}),
+                ...(s.cta !== undefined ? { cta: s.cta } : {}),
+            });
             // Same convention as build/guide: the event lands in the source directory, paths relative
             // to it, so `tour` leaves the same kind of trail every other producing command leaves.
             const configRel = s.resolvedConfig ? relPosix(srcDir, s.resolvedConfig) : undefined;
@@ -481,6 +615,9 @@ export async function tourCommand(catalogFile: string, options: TourOptions = {}
         locale: catalog.defaults?.locale,
         strings: catalog.strings,
         theme: catalog.theme,
+        cta: catalog.cta,
+        // Only the beacon travels: the scripts are already loaded by the page itself.
+        analytics: catalog.analytics?.beacon ? { beacon: catalog.analytics.beacon } : undefined,
         scenarios,
     }, null, 2) + '\n', 'utf8');
 

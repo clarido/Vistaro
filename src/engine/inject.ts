@@ -191,7 +191,12 @@ export function buildAnimatedHtml(html: string, timeline: Timeline, opts: Inject
  *   - `loop: false` -- looping is the shell's call, made after the last step reports in.
  * The timeline travels with the page so the scheduler can replay any prefix of it instantly.
  */
-export function buildTourPage(html: string, timeline: Timeline, opts: InjectOptions = {}): string {
+export interface TourPageOptions extends InjectOptions {
+    /** Click-through: the bridge parks on click/focus/type/hover steps until the visitor acts. */
+    interactive?: boolean;
+}
+
+export function buildTourPage(html: string, timeline: Timeline, opts: TourPageOptions = {}): string {
     const boot = bootOptions(timeline, {
         ...opts,
         subtitles: false,
@@ -203,7 +208,8 @@ export function buildTourPage(html: string, timeline: Timeline, opts: InjectOpti
         // spotlight ring with it. Same reason live pages default it off. An author still opts in.
         drift: opts.drift ?? (timeline.meta.drift !== undefined ? !!timeline.meta.drift : false),
     }, true);
-    const payload = { meta: { tailMs: timeline.meta?.tailMs }, steps: timeline.steps };
+    // `interactive` is added only when set, so a watched scenario's page stays byte-identical.
+    const payload = { meta: { tailMs: timeline.meta?.tailMs, ...(opts.interactive ? { interactive: true } : {}) }, steps: timeline.steps };
     // data-vistaro-rerun="false" for the same reason as buildAnimatedHtml: a restart() must not
     // re-create the tour scheduler.
     const block = `\n${START}\n<script data-vistaro-rerun="false">\n${runtimeSource()}\n${tourBridgeSource()}\n`

@@ -13,6 +13,9 @@
   // Commands sent before the scenario's bridge booted: the bridge script sits at the END of the
   // page body, so a message posted during load reaches a document with no listener and is dropped.
   var pending = [];
+  // Click-through: the step parked on the visitor, the target's box in the scenario's own px, and
+  // the step a deep link asked for (resolved once the scenario reports its steps).
+  var waiting = false, waitingAction = null, hotRect = null, wantStep = null;
 
   // ---- chrome strings ------------------------------------------------------
   // The shell is generic infrastructure, but its words are the product's voice: a tour whose
@@ -41,6 +44,13 @@
     stepError: 'This step could not run: {m}',
     nextScenario: 'Next scenario: {label}',
     replayScenario: 'Watch again',
+    copyStepLink: 'Copy link to this step',
+    linkCopied: 'Link copied',
+    completed: 'Completed',
+    progressCount: '{n} of {total} completed',
+    clickHint: 'Click the highlighted spot to continue.',
+    hotspotAria: 'Do this step: {title}',
+    playForMe: 'Play it for me',
     smallScreenTitle: 'Better on a bigger screen',
     smallScreenBody: 'The scenarios are composed for a large display; at this size the product screen would be unreadable. Open the tour on a computer to follow it.'
   };
@@ -94,6 +104,55 @@
   // to it fails silently, which is why this keys on the protocol and not on the origin string.
   var DOWN = (location.protocol !== 'file:' && location.origin && location.origin !== 'null') ? location.origin : '*';
 
+  // ---- measurement -----------------------------------------------------------
+  /**
+   * One event stream for whoever wants it. Every event is dispatched on window as `vistaro:tour`
+   * (a catalog's analytics.scripts subscribe to it), and sent to analytics.beacon when the catalog
+   * names one. The vocabulary is Vistaro Cloud's (view, step, complete, cta, leave) plus `scenario`
+   * and `miss`, so a self-hosted collector and Cloud read the same events. Privacy: no cookies, no
+   * fingerprint; the visit is a random id in sessionStorage, forgotten with the tab.
+   */
+  var sid = null, viewedAt = Date.now(), left = false, once = {}, sawStart = false;
+  function sessionId() {
+    if (sid) return sid;
+    try { sid = sessionStorage.getItem('vistaro-tour:s'); } catch (e) { sid = null; }
+    if (!sid) {
+      sid = 's' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      try { sessionStorage.setItem('vistaro-tour:s', sid); } catch (e) { /* storage blocked: one id per page */ }
+    }
+    return sid;
+  }
+  function track(t, extra) {
+    var detail = { t: t, s: sessionId() };
+    if (current && t !== 'view' && t !== 'leave') detail.sc = current.slug;
+    if (extra) for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) detail[k] = extra[k];
+    // A funnel counts arrivals, not replays: seeking back and forth, or a rotation that reloads the
+    // scenario, must not count a step, a scenario or a completion twice.
+    var key = t === 'step' ? 'step:' + detail.sc + ':' + detail.n
+      : (t === 'scenario' || t === 'complete') ? t + ':' + detail.sc
+      : t === 'view' ? 'view' : null;
+    if (key) { if (once[key]) return; once[key] = true; }
+    try { window.dispatchEvent(new CustomEvent('vistaro:tour', { detail: detail })); } catch (e) { /* very old browser */ }
+    beacon(detail);
+  }
+  function beacon(detail) {
+    var url = data && data.analytics && data.analytics.beacon;
+    if (!url) return;
+    // On Vistaro Cloud the viewer script (window.__vistaro, with its project id) already measures
+    // this page: a second stream would double every count. The window event still fires.
+    if (window.__vistaro && window.__vistaro.p) return;
+    var payload = JSON.stringify(detail);
+    // text/plain keeps a cross-origin beacon a "simple" request: no preflight for a collector to answer.
+    try { if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([payload], { type: 'text/plain' }))) return; } catch (e) { /* fall through */ }
+    try { fetch(url, { method: 'POST', body: payload, keepalive: true, headers: { 'content-type': 'text/plain' } }); } catch (e) { /* offline */ }
+  }
+  function leave() {
+    if (left || !data) return;
+    left = true;
+    track('leave', { d: Date.now() - viewedAt });
+  }
+  addEventListener('pagehide', leave);
+
   // English until tours.json says otherwise -- except the build bakes the catalog's locale and
   // strings into the page (window.__TOUR_CHROME__), so first paint and the load-failure path,
   // which by definition happen before the fetch can resolve, still speak the catalog's language.
@@ -138,7 +197,9 @@
     if (data.rail && data.rail.subtitle) setText('rail-sub', data.rail.subtitle);
     if (!solo) renderRail();
     wireControls();
-    var first = solo ? byslug(solo) : (fromHash() || data.scenarios[0]);
+    track('view');
+    var linked = solo ? null : fromHash();
+    var first = solo ? byslug(solo) : (linked || data.scenarios[0]);
     if (!first) {
       setText('cap-title', solo ? fmt(S.unknownTitle, { s: solo }) : S.emptyTitle);
       setText('cap-body', solo ? S.unknownBody : '');
@@ -147,24 +208,78 @@
     if (solo) document.title = first.label;
     // An embed starts paused unless the page says otherwise: `autoplay="inview"` is the host's job,
     // and it cannot be honoured from in here for the reason the inbound listener below explains.
-    select(first, solo ? body.getAttribute('data-autoplay') === 'immediate' : false);
+    select(first, solo ? body.getAttribute('data-autoplay') === 'immediate' : false, linked ? parseHash().step : null);
   }
 
   function byslug(slug) {
     return data.scenarios.filter(function (s) { return s.slug === slug; })[0] || null;
   }
 
+  /**
+   * `#<slug>` or `#<slug>/<step>`, where <step> is a step id (stable when a step is inserted, so it
+   * is the form the shell writes) or a 1-based step number as the ticks count them.
+   */
+  function parseHash() {
+    var h = location.hash.replace(/^#/, '');
+    var cut = h.indexOf('/');
+    var slug = cut < 0 ? h : h.slice(0, cut);
+    var step = cut < 0 ? '' : h.slice(cut + 1);
+    try { slug = decodeURIComponent(slug); step = decodeURIComponent(step); } catch (e) { /* keep it raw */ }
+    return { slug: slug, step: step || null };
+  }
+
   function fromHash() {
-    return byslug(location.hash.replace(/^#/, ''));
+    return byslug(parseHash().slug);
+  }
+
+  /** A step reference (id or 1-based chapter number) to the bridge's step index, or null. */
+  function resolveStep(ref) {
+    if (ref === null || ref === undefined || ref === '') return null;
+    var r = String(ref);
+    // An id first: the address bar writes ids, and an id may look like a number ("2").
+    for (var i = 0; i < steps.length; i++) if (steps[i].id === r) return steps[i].index;
+    if (/^\d+$/.test(r)) {
+      var c = chapters[parseInt(r, 10) - 1];
+      return c ? c.index : null;
+    }
+    return null;
+  }
+
+  /** What the address bar names for the step on screen: its id, else its number. */
+  function currentStepRef() {
+    var n = currentChapter();
+    var c = chapters[n];
+    return c ? (c.id || String(n + 1)) : null;
+  }
+
+  /** Keep the address on the step being shown, without a history entry per step: Back still leaves. */
+  function syncHash() {
+    if (solo || !current) return;
+    var ref = currentStepRef();
+    var want = '#' + encodeURIComponent(current.slug) + (ref ? '/' + encodeURIComponent(ref) : '');
+    if (location.hash === want) return;
+    try { history.replaceState(history.state, '', want); } catch (e) { /* sandboxed: the link just stays coarser */ }
   }
 
   // A hash change is a same-document navigation: shared links and the back button land here, not
-  // in start(), so the scenario has to be switched explicitly.
+  // in start(), so the scenario has to be switched explicitly. replaceState fires no hashchange,
+  // so the shell's own updates never loop back through here.
   addEventListener('hashchange', function () {
     if (solo) return;                          // an embed has one scenario and no address bar
-    var s = fromHash();
-    if (s && (!current || s.slug !== current.slug)) select(s, false);
+    var h = parseHash();
+    var s = byslug(h.slug);
+    if (!s) return;
+    if (!current || s.slug !== current.slug) select(s, false, h.step);
+    else if (h.step && h.step !== currentStepRef()) goStep(h.step);
   });
+
+  /** Seek to a step reference; an unknown one is said once in the console and otherwise ignored. */
+  function goStep(ref) {
+    var at = resolveStep(ref);
+    if (at === null) { console.warn('tour: no step "' + ref + '" in scenario "' + (current && current.slug) + '"'); return false; }
+    send('goto', { index: at });
+    return true;
+  }
 
   // ---- rail ----------------------------------------------------------------
   function renderRail() {
@@ -186,6 +301,58 @@
     // shipped but is unreachable from the rail is worse than an ungrouped one.
     data.scenarios.filter(function (s) { return !placed[s.slug]; })
       .forEach(function (s) { list.appendChild(card(s)); });
+    paintProgress();
+  }
+
+  // ---- progress ------------------------------------------------------------
+  // Finished scenarios are remembered in this browser only (nothing is sent anywhere), under a key
+  // scoped to the tour's own path so two tours on one site keep separate lists. `/tour/` and
+  // `/tour/index.html` are the same tour, so the file name is dropped from the key.
+  var DONE_KEY = 'vistaro-tour:' + location.pathname.replace(/index\.html$/, '') + ':done';
+  function progressOn() { return !solo && !!data && !(data.rail && data.rail.progress === false); }
+  function doneList() {
+    try {
+      var a = JSON.parse(localStorage.getItem(DONE_KEY) || '[]');
+      return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function markDone(slug) {
+    if (!progressOn()) return;
+    var a = doneList();
+    if (a.indexOf(slug) < 0) {
+      a.push(slug);
+      try { localStorage.setItem(DONE_KEY, JSON.stringify(a)); } catch (e) { /* storage blocked or full: no marks, no harm */ }
+    }
+    paintProgress();
+  }
+  function paintProgress() {
+    if (!progressOn()) return;
+    var done = doneList().filter(function (slug) { return !!byslug(slug); });
+    [].forEach.call(document.querySelectorAll('.card'), function (c) {
+      var on = done.indexOf(c.dataset.slug) >= 0;
+      c.classList.toggle('done', on);
+      var t = c.querySelector('.t');
+      var mark = t && t.querySelector('.check');
+      if (on && t && !mark) {
+        mark = document.createElement('span');
+        mark.className = 'check';
+        // The tick is decoration; the words are what a screen reader hears.
+        var tick = document.createElement('span'); tick.setAttribute('aria-hidden', 'true'); tick.textContent = '✓';
+        var words = document.createElement('span'); words.className = 'sr'; words.textContent = S.completed;
+        mark.appendChild(tick); mark.appendChild(words);
+        t.insertBefore(mark, t.firstChild);
+      } else if (!on && mark) mark.remove();
+    });
+    var line = el('rail-progress');
+    if (!line) {
+      var list = el('rail-list');
+      if (!list) return;
+      line = document.createElement('p');
+      line.className = 'rail-progress'; line.id = 'rail-progress';
+      list.parentNode.insertBefore(line, list);
+    }
+    line.textContent = done.length ? fmt(S.progressCount, { n: done.length, total: data.scenarios.length }) : '';
+    line.hidden = !done.length;
   }
 
   function card(s) {
@@ -236,11 +403,16 @@
     return s.variants[wanted] || s.variants.desktop || s.variants[Object.keys(s.variants)[0]];
   }
 
-  function select(s, autoplay) {
-    current = s; ready = false; steps = []; chapters = []; index = -1; playing = false;
+  function select(s, autoplay, stepRef) {
+    current = s; ready = false; steps = []; chapters = []; index = -1; playing = false; sawStart = false;
     pending = [];   // the old scenario never sees them; the new one starts from a clean slate
+    wantStep = stepRef || null;
+    hideHotspot();
     variant = variantFor(s);
-    if (!solo) { location.hash = s.slug; markActive(); }
+    // Only a change of scenario touches the hash: a deep link to a step of this one is already right,
+    // and rewriting it to the bare slug would drop the step and add a history entry.
+    if (!solo) { if (parseHash().slug !== s.slug) location.hash = s.slug; markActive(); }
+    track('scenario');
     el('cap-title').textContent = s.label;
     el('cap-body').textContent = s.blurb || '';
     el('eyebrow').textContent = '';
@@ -282,7 +454,84 @@
     setTooSmall(k < TOO_SMALL);
     frame.style.transform = 'scale(' + k + ')';
     host.style.height = Math.round(variant.viewport.height * k) + 'px';
+    placeHotspot();
     reportSize();
+  }
+
+  // ---- click-through hotspot -----------------------------------------------
+  /**
+   * The visitor never clicks the mockup itself: the frame keeps pointer-events: none (on a phone the
+   * canvas would swallow the scroll swipe, and a free click could put the page into a state the
+   * timeline does not know). A real button in the shell sits over the target instead, so the step
+   * is still performed by the bridge, and the page still always agrees with itself.
+   */
+  var HOT_MIN = 44;   // the smallest comfortable touch target, whatever the scaled target measures
+  function showHotspot(rect, action) {
+    waiting = true; waitingAction = action || null; hotRect = rect || null;
+    document.body.classList.add('is-waiting');
+    var hs = el('hotspot');
+    if (hs) {
+      var c = chapters[currentChapter()];
+      hs.setAttribute('aria-label', fmt(S.hotspotAria, { title: (c && c.title) || (current && current.label) || '' }));
+      hs.hidden = !hotRect;
+      placeHotspot();
+      // Keyboard users land on it; a visitor whose focus is elsewhere is not yanked. Inside an embed,
+      // focus in the host page leaves this document's activeElement on <body>, so that alone would
+      // pull the host's typing into the frame at every parked step: the document must hold focus.
+      var a = document.activeElement;
+      var col = el('stage-col');
+      var mine = typeof document.hasFocus !== 'function' || document.hasFocus();
+      if (hotRect && mine && (!a || a === document.body || (col && col.contains(a)))) {
+        try { hs.focus({ preventScroll: true }); } catch (e) { hs.focus(); }
+      }
+    }
+    var slot = el('cap-next');
+    if (slot) {
+      slot.textContent = '';
+      var hint = document.createElement('span'); hint.className = 'hint'; hint.textContent = S.clickHint;
+      var auto = document.createElement('button'); auto.type = 'button'; auto.className = 'link-next';
+      auto.textContent = S.playForMe + ' →';
+      auto.onclick = function () { hideHotspot(); send('auto'); };
+      slot.appendChild(hint); slot.appendChild(auto);
+    }
+    reportSize();
+  }
+  function hideHotspot() {
+    waiting = false; waitingAction = null; hotRect = null;
+    document.body.classList.remove('is-waiting');
+    var hs = el('hotspot');
+    if (hs) { hs.hidden = true; hs.classList.remove('nudge'); }
+  }
+  function placeHotspot() {
+    var hs = el('hotspot');
+    if (!hs || !hotRect || !frame || !variant) return;
+    var stage = el('stage').getBoundingClientRect();
+    var fr = frame.getBoundingClientRect();
+    // The frame's on-screen width over its authored width is the scale actually applied, including
+    // the centring a capped 1x frame gets inside a wide stage.
+    var k = fr.width / variant.viewport.width;
+    var w = Math.max(HOT_MIN, hotRect.width * k), h = Math.max(HOT_MIN, hotRect.height * k);
+    var cx = fr.left - stage.left + (hotRect.x + hotRect.width / 2) * k;
+    var cy = fr.top - stage.top + (hotRect.y + hotRect.height / 2) * k;
+    hs.style.left = Math.round(cx - w / 2) + 'px';
+    hs.style.top = Math.round(cy - h / 2) + 'px';
+    hs.style.width = Math.round(w) + 'px';
+    hs.style.height = Math.round(h) + 'px';
+  }
+  /** Perform the parked step: the hotspot, Enter on it, the Next button and the right arrow. */
+  function actNow() {
+    if (!waiting) return false;
+    hideHotspot();
+    send('act');
+    return true;
+  }
+  function nudge() {
+    var hs = el('hotspot');
+    if (!hs || hs.hidden) return;
+    hs.classList.remove('nudge');
+    void hs.offsetWidth;   // restart the animation on a second miss
+    hs.classList.add('nudge');
+    track('miss', { n: currentChapter() });
   }
 
   /**
@@ -323,6 +572,9 @@
     // Queued, not dropped, until the frame reports ready -- the big play button is clickable while
     // the veil is up, which is exactly while the scenario is still loading.
     if (!ready) { pending.push({ type: type, extra: extra }); return; }
+    // A seek replays earlier steps first: the parked step's hotspot must go now, not after the replay,
+    // or it sits over a target that is about to move and its click is dropped.
+    if (type === 'goto' || type === 'prev' || type === 'restart') hideHotspot();
     var msg = { source: 'vistaro-tour', type: type };
     if (extra) for (var k in extra) msg[k] = extra[k];
     frame.contentWindow.postMessage(msg, DOWN);
@@ -364,10 +616,13 @@
   addEventListener('message', function (e) {
     var d = e && e.data;
     if (!d || d.source !== 'vistaro-tour-host' || !embedded || e.source !== parent) return;
-    if (d.type === 'next') step(1);
+    if (d.type === 'next') { if (!actNow()) step(1); }
     else if (d.type === 'prev') step(-1);
+    // `step` (an id or a 1-based number, the <vistaro-tour step> attribute) wins over a raw index.
+    else if (d.type === 'goto' && d.step !== undefined && d.step !== null) goStep(d.step);
     else if (d.type === 'goto' && typeof d.index === 'number') send('goto', { index: d.index });
-    else if (d.type === 'play' || d.type === 'pause' || d.type === 'restart') send(d.type);
+    else if (d.type === 'act') actNow();
+    else if (d.type === 'play' || d.type === 'pause' || d.type === 'restart' || d.type === 'auto') send(d.type);
   });
 
   // ---- messages from the scenario page ------------------------------------
@@ -378,12 +633,44 @@
     if (d.type === 'ready') {
       ready = true; steps = d.steps || []; buildTicks(); syncButtons(); toHost('ready', { total: d.total });
       var queued = pending; pending = [];
+      // A deep-linked step goes first, so a play queued behind it resumes FROM that step.
+      if (wantStep !== null) {
+        var at = resolveStep(wantStep);
+        if (at === null) console.warn('tour: no step "' + wantStep + '" in scenario "' + current.slug + '"; starting at the beginning');
+        else queued.unshift({ type: 'goto', extra: { index: at } });
+        wantStep = null;
+      }
       for (var i = 0; i < queued.length; i++) send(queued[i].type, queued[i].extra);
     }
-    else if (d.type === 'state') { index = d.index; playing = d.playing; starting = false; paint(); toHost('step', { index: d.index, chapter: currentChapter(), chapters: chapters.length, title: d.title, playing: d.playing }); }
-    else if (d.type === 'end') { playing = false; starting = false; syncButtons(); showNext(); toHost('end', {}); }
+    else if (d.type === 'state') {
+      index = d.index; playing = d.playing; starting = false;
+      if (!d.waiting) hideHotspot();
+      paint();
+      syncHash();
+      var ch = currentChapter();
+      if (ch === 0) sawStart = true;
+      if (ch >= 0) track('step', { n: ch, id: chapters[ch].id, l: chapters[ch].title });
+      toHost('step', { index: d.index, chapter: ch, chapters: chapters.length, title: d.title, playing: d.playing, waiting: !!d.waiting });
+    }
+    else if (d.type === 'waiting') {
+      var w = steps[d.index];
+      showHotspot(d.rect, w && w.action);
+      syncButtons();
+      toHost('waiting', { index: d.index, chapter: currentChapter() });
+    }
+    else if (d.type === 'end') {
+      playing = false; starting = false; hideHotspot(); syncButtons(); showNext();
+      // A completion is a run that saw the beginning: a link to a late step whose rest plays by
+      // itself reaches the end without the visitor having done the scenario.
+      if (sawStart) {
+        if (current) markDone(current.slug);
+        track('complete');
+      }
+      toHost('end', {});
+    }
     else if (d.type === 'error') {
       playing = false;
+      hideHotspot();
       // The failing turn's index arrives with the error (a seek-replay failure reports the
       // destination): adopt it, or the ticks stay lit on the pre-seek chapter while the caption
       // tells a different story.
@@ -419,7 +706,36 @@
         menu.appendChild(mi);
       }
     });
+    // The menu's last item shares the step on screen: the address bar already names it, but on a
+    // phone or in fullscreen the address bar is not where the visitor is looking.
+    if (menu && !solo && chapters.length) {
+      var share = document.createElement('button');
+      share.type = 'button'; share.className = 'menu-item share';
+      share.textContent = S.copyStepLink;
+      share.onclick = function () {
+        copyText(location.href).then(function () {
+          share.textContent = S.linkCopied;
+          setTimeout(function () { share.textContent = S.copyStepLink; closeMenu(); }, 1200);
+        }, function () { share.textContent = location.href; });
+      };
+      menu.appendChild(share);
+    }
     setText('count', chapters.length ? fmt(S.stepsCount, { n: chapters.length }) : '');
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      if (ok) resolve(); else reject(new Error('copy refused'));
+    });
   }
 
   /** The caption shows the most recent labelled step, so a camera move does not blank it. */
@@ -444,7 +760,7 @@
       if (k === n) t.setAttribute('aria-current', 'step'); else t.removeAttribute('aria-current');
     });
     el('count').textContent = chapters.length ? (n + 1) + ' / ' + chapters.length : '';
-    [].forEach.call(document.querySelectorAll('#steps-menu .menu-item'), function (mi, k) {
+    [].forEach.call(document.querySelectorAll('#steps-menu .menu-item:not(.share)'), function (mi, k) {
       mi.classList.toggle('on', k === n);
       if (k === n) mi.setAttribute('aria-current', 'true'); else mi.removeAttribute('aria-current');
     });
@@ -457,6 +773,7 @@
   function syncButtons() {
     document.body.classList.toggle('is-playing', playing);
     document.body.classList.toggle('is-ready', ready);
+    document.body.classList.toggle('is-interactive', !!(current && current.interactive));
     markActive();
     var pb = el('btn-play');
     pb.textContent = playing ? '❚❚' : '▶';
@@ -470,17 +787,31 @@
     if (bs) bs.disabled = none;
     var n = currentChapter();
     el('btn-prev').disabled = none || n <= 0;
-    el('btn-next').disabled = none || n >= chapters.length - 1;
+    // Parked on the visitor, Next performs the step -- the last one included.
+    el('btn-next').disabled = none || (!waiting && n >= chapters.length - 1);
   }
 
   /** The end of a scenario must not be a dead stop: the next one is offered where the eye is, and
    *  the last one offers the replay. */
   function showNext() {
-    if (solo || !data) return;
+    if (!data) return;
     var slot = el('cap-next');
     if (!slot) return;
-    var next = data.scenarios[data.scenarios.indexOf(current) + 1];
     slot.textContent = '';
+    // The call to action comes first: it is what the tour is for. An embed shows it too (it used to
+    // end on nothing), opening a new tab by default because leaving the host page is the host's call.
+    var c = ctaFor(current);
+    if (c) {
+      var a = document.createElement('a');
+      a.className = 'cta'; a.href = c.url; a.textContent = c.label;
+      var where = c.target || (solo ? 'blank' : 'top');
+      a.target = where === 'blank' ? '_blank' : '_top';
+      if (where === 'blank') a.rel = 'noopener';
+      a.addEventListener('click', function () { track('cta', { url: c.url }); toHost('cta', { url: c.url }); });
+      slot.appendChild(a);
+    }
+    if (solo) { reportSize(); return; }
+    var next = data.scenarios[data.scenarios.indexOf(current) + 1];
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'link-next';
     if (next) {
@@ -492,6 +823,14 @@
     }
     slot.appendChild(b);
     reportSize();
+  }
+
+  /** The scenario's own CTA, else the tour's; `cta: false` withdraws it. Unsafe urls never render. */
+  function ctaFor(s) {
+    if (!s || s.cta === false) return null;
+    var c = s.cta || (data && data.cta);
+    if (!c || typeof c.label !== 'string' || typeof c.url !== 'string') return null;
+    return /^(https?:\/\/|\/|\.\.?\/)/i.test(c.url) ? c : null;
   }
 
   // ---- steps menu ----------------------------------------------------------
@@ -515,6 +854,7 @@
    * count chapters, so index +/- 1 could land on hidden choreography and look like a dead button.
    */
   function step(delta) {
+    if (delta > 0 && actNow()) return;
     var c = chapters[currentChapter() + delta];
     if (c) send('goto', { index: c.index });
   }
@@ -526,6 +866,11 @@
     if (pv) { pv.title = S.prev; pv.setAttribute('aria-label', S.prev); }
     var nx = el('btn-next');
     if (nx) { nx.title = S.next; nx.setAttribute('aria-label', S.next); }
+    // The handlers live beside the labels: 4fbce5c replaced them with the labelling code, and the
+    // three buttons stayed drawn and enabled while doing nothing.
+    if (rb) rb.onclick = function () { send('restart'); };
+    if (pv) pv.onclick = function () { step(-1); };
+    if (nx) nx.onclick = function () { step(1); };
     el('btn-play').onclick = function () { send(playing ? 'pause' : 'play'); };
     el('play-big').setAttribute('aria-label', S.play);
     el('play-big').onclick = function () { send('play'); };
@@ -545,9 +890,22 @@
     // play button sits inside the stage and is excluded here -- it would otherwise double-fire.
     var stage = el('stage');
     if (stage) stage.onclick = function (e) {
-      if (!ready || (e.target && e.target.closest && e.target.closest('.play-big'))) return;
+      if (!ready || (e.target && e.target.closest && e.target.closest('.play-big, .hotspot'))) return;
+      // Parked on the visitor, a click beside the hotspot is a miss, not a pause: point them at it.
+      if (waiting) { nudge(); return; }
       send(playing ? 'pause' : 'play');
     };
+    // The hotspot lives in the stage, above the frame. A hover step also fires on pointerenter,
+    // so it can be performed the way it is described; touch has no hover, so a tap works too.
+    if (stage && !el('hotspot')) {
+      var hs = document.createElement('button');
+      hs.type = 'button'; hs.className = 'hotspot'; hs.id = 'hotspot'; hs.hidden = true;
+      var ring = document.createElement('span'); ring.className = 'beacon'; ring.setAttribute('aria-hidden', 'true');
+      hs.appendChild(ring);
+      hs.addEventListener('click', function (e) { e.stopPropagation(); actNow(); });
+      hs.addEventListener('pointerenter', function (e) { if (waitingAction === 'hover' && e.pointerType === 'mouse') actNow(); });
+      stage.appendChild(hs);
+    }
     // Fullscreen frames the whole stage column -- caption and transport included, not a mute
     // picture: at fullscreen the canvas approaches the authored width, so the mockup's own type
     // reaches its authored size, and the step title stays readable while it does.
@@ -580,9 +938,12 @@
         return;
       }
       var t = e.target || {};
-      // BUTTON and SELECT too: Space is their activation key, and swallowing it made rail cards
-      // and step ticks unactivatable from the keyboard (Enter worked; Space played the tour).
-      if (/^(INPUT|TEXTAREA|BUTTON|SELECT)$/.test(t.tagName || '') || t.isContentEditable) return;
+      // Fields keep every key. A BUTTON keeps Space, its activation key: swallowing it made rail
+      // cards and step ticks unactivatable from the keyboard (Enter worked; Space played the tour).
+      // Arrows on a button mean nothing to the button, so they still move the tour -- which is what
+      // lets a keyboard user parked on the click-through hotspot press → to go on.
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable) return;
+      if (t.tagName === 'BUTTON' && e.key === ' ') return;
       if (e.key === ' ') { e.preventDefault(); send(playing ? 'pause' : 'play'); }
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);

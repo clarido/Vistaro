@@ -16,7 +16,7 @@
 - House style, set once per timeline or once per team in a shared brand file: `meta.brand` (accent colour, caption style, cursor tint, corner logo, intro/outro title cards), `meta.motion` (named durations and easings) and `meta.audio` (a click under each click, your own music bed ducked under narration, loudness normalisation). All opt-in; `check` warns about low caption contrast.
 - Step-by-step help guide sites (guide.json / guide.md / guide.html + frames).
 - Marketing reels: short, silent, looping product clips for desktop and phone (portrait), as MP4/WebM/poster/GIF or an embeddable page.
-- Interactive tours: a scenario rail plus a canvas that plays each scenario step by step; embeddable via an `<vistaro-tour>` custom element.
+- Interactive tours: a scenario rail plus a canvas that plays each scenario step by step, or lets the visitor click through it on a hotspot; links to any step, a call to action at the end, progress in the rail and an analytics event stream; embeddable via an `<vistaro-tour>` custom element.
 - Localization: the same artifacts in every language from one shared choreography.
 
 ## Getting started

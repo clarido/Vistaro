@@ -12,12 +12,21 @@
  * there is no separate "state at step N" to drift out of sync.
  *
  * Protocol, both ways, on window.postMessage with source 'vistaro-tour':
- *   in : {type:'play'|'pause'|'next'|'prev'|'restart'} | {type:'goto', index:n}
- *   out: {type:'ready', total, steps} | {type:'state', index, playing, ...} | {type:'end'} | {type:'error', index, message}
+ *   in : {type:'play'|'pause'|'next'|'prev'|'restart'|'act'|'auto'} | {type:'goto', index:n}
+ *   out: {type:'ready', total, steps} | {type:'state', index, playing, waiting, ...}
+ *        | {type:'waiting', index, rect} | {type:'end'} | {type:'error', index, message}
  * `play` while already playing is a no-op (it would otherwise start the NEXT step on top of the one
  * still running); `pause` cancels the in-flight step, runtime timers and all, and a following `play`
  * replays that step from its beginning instead of skipping past it; an `error` REPLACES the state
  * message for its turn -- a state right after it overwrote the caption before anyone could read it.
+ *
+ * Click-through (boot payload meta.interactive): a click, focus, type or hover step stops once the
+ * cursor has arrived and the spotlight is on (runStep's holdBeforeAct, the same two-phase step the
+ * guide capture uses) and posts `waiting` with the target's box in the page's own px. The visitor
+ * performs the step from the shell -- `act`, or `next` while waiting -- and only then does the tour
+ * move on. Everything else (camera, fades, screens, untitled choreography) still runs by itself.
+ * `auto` hands the rest of the scenario over: no more holds until a pause or a seek. A seek replays
+ * earlier steps instantly WITHOUT holding, so the page still always agrees with itself.
  */
 (function () {
   var steps = [], meta = {}, playing = false, index = -1;
@@ -31,6 +40,11 @@
   var pausedMidStep = false;
   var timer = null;
   var reduced = false;
+  // Click-through state. `held` is the runtime's hold token for the step waiting on the visitor;
+  // `handsFree` is set by `auto` and cleared by anything that re-takes control (pause, a seek).
+  var interactive = false, handsFree = false, held = null;
+  // A click-through step that holds: one the visitor can perform with a pointer, on a real target.
+  var WAITS = { click: 1, focus: 1, type: 1, hover: 1 };
 
   // The shell (or an embed page) that frames this scenario is served from the same origin, so the
   // wildcard is not needed there. It stays as the fallback for file://, where Chromium reports an
@@ -71,10 +85,18 @@
   function emit() {
     var s = steps[index] || {};
     post('state', {
-      index: index, total: steps.length, playing: playing,
+      index: index, total: steps.length, playing: playing, waiting: !!held,
       id: s.id, action: s.action, title: s.title || '', subtitle: s.subtitle || '', note: s.note || '',
     });
   }
+
+  function waits(i) {
+    var s = steps[i];
+    return interactive && !handsFree && !!s && !!WAITS[s.action] && typeof s.target === 'string' && !!s.target.trim();
+  }
+
+  /** Forget the step waiting on the visitor. A seek's restart() empties the runtime's holds too. */
+  function dropHold() { held = null; }
 
   function settle() {
     // runStep resolves at the interaction; a fade/camera/typing is only over at its completion.
@@ -97,24 +119,66 @@
     seeking = false; // the replay that led here is over; only the step itself is (or soon is) in flight
     pausedMidStep = false; // this step starts clean from an authored state; a pause in it re-arms the flag
     index = i;
+    dropHold();
     emit();
-    runOne(i, false).then(function () {
+    if (waits(i)) { hold(token, i); return; }
+    runOne(i, false).then(function () { finish(token, i, gapAfter(i)); }, function (e) { fail(token, i, e); });
+  }
+
+  /** Step i is over: dwell, then the next one -- or stop, when a pause or the end says so. */
+  function finish(token, i, dwell) {
+    if (token !== seq) return;
+    if (!playing) { emit(); return; }
+    clearTimer();
+    timer = setTimeout(function () {
       if (token !== seq) return;
-      if (!playing) { emit(); return; }
-      clearTimer();
-      timer = setTimeout(function () {
-        if (token !== seq) return;
-        if (i + 1 < steps.length) advance(token, i + 1);
-        else { playing = false; emit(); post('end'); }
-      }, gapAfter(i));
-    }, function (e) {
-      // A step can reject (a selector that no longer matches). Leaving `playing` true freezes the
-      // shell showing a tour that is not playing, so stop and say so. No state follows an error:
-      // the shell's error handler is the whole message for this turn.
+      if (i + 1 < steps.length) advance(token, i + 1);
+      else { playing = false; emit(); post('end'); }
+    }, dwell);
+  }
+
+  function fail(token, i, e) {
+    // A step can reject (a selector that no longer matches). Leaving `playing` true freezes the
+    // shell showing a tour that is not playing, so stop and say so. No state follows an error:
+    // the shell's error handler is the whole message for this turn.
+    if (token !== seq) return;
+    inFlight = false;
+    dropHold();
+    playing = false;
+    post('error', { index: i, message: String(e && e.message || e) });
+  }
+
+  /**
+   * Click-through: travel and spotlight, then wait for the visitor. inFlight covers the travel only;
+   * once the step is parked nothing is animating, so a pause there has nothing to cancel -- but the
+   * step still has to be replayed on resume, which is what pausedMidStep is for.
+   */
+  function hold(token, i) {
+    inFlight = true;
+    window.__vistaro.runStep(steps[i], { instant: reduced, holdBeforeAct: true }).then(function (arrival) {
+      inFlight = false;
       if (token !== seq) return;
-      playing = false;
-      post('error', { index: i, message: String(e && e.message || e) });
-    });
+      // handsFree may have been switched on during the travel: perform at once instead of parking.
+      held = { token: arrival.token, index: i, seq: token };
+      if (handsFree) { act(); return; }
+      emit();
+      post('waiting', { index: i, rect: arrival.rect || null });
+    }, function (e) { fail(token, i, e); });
+  }
+
+  /** The visitor performed the held step: run its interaction, let it settle, then move on. */
+  function act() {
+    if (!held || held.seq !== seq) return;
+    var h = held;
+    held = null;
+    inFlight = true;
+    emit();
+    window.__vistaro.act(h.token).then(settle).then(function () {
+      inFlight = false;
+      // A short beat after the visitor's own action rather than the authored gap: the authored gap
+      // was paced for watching, and here the visitor has just told us they are ready.
+      finish(h.seq, h.index, Math.min(gapAfter(h.index), 600));
+    }, function (e) { fail(h.seq, h.index, e); });
   }
 
   /** Rewind and replay up to `n` instantly, then play `n` itself. */
@@ -126,6 +190,8 @@
     index = n;
     seq++;
     seeking = true;
+    // The parked step belongs to the old run: until advance() lands, nothing is waiting.
+    dropHold();
     var token = seq;
     clearTimer();
     window.__vistaro.restart();
@@ -148,7 +214,7 @@
     // An empty timeline still answers every command: without this the bridge posted nothing at
     // all, and the shell's controls sat enabled but dead forever (no state, no end).
     if (!steps.length) {
-      if (d.type === 'play' || d.type === 'pause' || d.type === 'next' || d.type === 'prev' || d.type === 'goto' || d.type === 'restart') {
+      if (d.type === 'play' || d.type === 'pause' || d.type === 'next' || d.type === 'prev' || d.type === 'goto' || d.type === 'restart' || d.type === 'act' || d.type === 'auto') {
         playing = false;
         post('end');
       }
@@ -171,9 +237,13 @@
         break;
       case 'pause':
         playing = false; seq++; clearTimer();
+        // Pausing takes control back from `auto`: the next play is click-through again.
+        handsFree = false;
         // Whether or not the interrupted step's completion resolves later, the next play must
-        // replay THIS step: arm the replay flag for in-flight steps and half-done seeks alike.
-        if (inFlight || seeking) pausedMidStep = true;
+        // replay THIS step: arm the replay flag for in-flight steps and half-done seeks alike. A
+        // step parked on the visitor counts too -- resuming re-travels to it and waits again.
+        if (inFlight || seeking || held) pausedMidStep = true;
+        dropHold();
         seeking = false;
         // clearTimer() only stops the bridge's own dwell timer. The runtime's timers (cursor
         // travel, typing, the interaction itself) must be cancelled too, or a paused tour keeps
@@ -185,16 +255,31 @@
         emit();
         break;
       case 'next':
-        playing = false; clearTimer(); seek(index + 1);
+        // Waiting on the visitor, "next" IS the step: the keyboard and the transport perform it.
+        if (held) { act(); break; }
+        // A click-through tour runs until it parks on the visitor, so a seek leaves it running; a
+        // watched one plays the step it lands on and stops there, as it always has.
+        handsFree = false; playing = interactive; clearTimer(); seek(index + 1);
         break;
       case 'prev':
-        playing = false; clearTimer(); seek(index - 1);
+        handsFree = false; playing = interactive; clearTimer(); seek(index - 1);
         break;
       case 'goto':
+        handsFree = false; if (interactive) playing = true;
         clearTimer(); seek(typeof d.index === 'number' ? d.index : 0);
         break;
       case 'restart':
-        playing = true; seek(0);
+        handsFree = false; playing = true; seek(0);
+        break;
+      case 'act':
+        act();
+        break;
+      case 'auto':
+        // "Play it for me": the rest of the scenario runs without holds until a pause or a seek.
+        if (!interactive) break;
+        handsFree = true;
+        if (held) { playing = true; act(); }
+        else if (!playing) handle({ source: 'vistaro-tour', type: 'play' });
         break;
     }
   }
@@ -222,6 +307,9 @@
       clearTimer();
       steps = (payload && payload.steps) || [];
       meta = (payload && payload.meta) || {};
+      interactive = meta.interactive === true;
+      handsFree = false;
+      held = null;
       try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { reduced = false; }
       window.__vistaro.start(0);
       // The shell decides what to show and when to start; the page only announces it is ready.
@@ -237,6 +325,6 @@
       if (!steps.length) post('end');
     },
     /** busy: a step is animating or a seek's instant replay is still running (a test waits it out). */
-    state: function () { return { index: index, playing: playing, total: steps.length, busy: inFlight || seeking }; },
+    state: function () { return { index: index, playing: playing, total: steps.length, busy: inFlight || seeking, waiting: !!held, handsFree: handsFree }; },
   };
 })();

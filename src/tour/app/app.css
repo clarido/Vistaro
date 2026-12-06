@@ -77,8 +77,40 @@ main {
   background: var(--paper); color: var(--ink); font-size: 24px; padding-left: 5px;
   box-shadow: 0 10px 30px rgba(0,0,0,.35);
 }
+/* ---- click-through hotspot ----
+   A real button over the target, in the shell, because the frame takes no pointer events. It is at
+   least 44px whatever the scaled target measures, transparent apart from a pulsing beacon, and the
+   spotlight ring inside the mockup still frames the target itself. */
+.hotspot {
+  position: absolute; z-index: 5; padding: 0; margin: 0; border: 0; cursor: pointer;
+  background: transparent; border-radius: var(--radius-xs);
+}
+.hotspot:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+/* The beacon sits on the target's corner, never its middle: a dot centred on a button covers the
+   very label the step tells the visitor to look for. */
+.hotspot .beacon {
+  position: absolute; top: -7px; right: -7px;
+  width: 16px; height: 16px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent), 0 2px 8px rgba(0,0,0,.3);
+  border: 2px solid #fff;
+  animation: beacon 1.6s ease-out infinite;
+}
+@keyframes beacon {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent), 0 2px 8px rgba(0,0,0,.3); }
+  100% { box-shadow: 0 0 0 18px color-mix(in srgb, var(--accent) 0%, transparent), 0 2px 8px rgba(0,0,0,.3); }
+}
+/* A click beside the hotspot: it shakes once and the ring grows, so the eye finds it. */
+.hotspot.nudge .beacon { animation: nudge .5s ease-in-out 1, beacon 1.6s ease-out .5s infinite; }
+@keyframes nudge {
+  0%, 100% { transform: scale(1); } 30% { transform: scale(1.6); } 60% { transform: scale(.9); }
+}
+/* Parked on the visitor, the stage is not a pause surface: the hotspot is the thing to click. */
+body.too-small .hotspot { display: none; }
+
 /* The picture itself is a play/pause surface once a scenario is loaded (app.js toggles on click). */
 body.is-ready .stage { cursor: pointer; }
+/* After is-ready on purpose: same specificity, so the later rule wins while a step waits. */
+body.is-waiting .stage { cursor: default; }
 /* A scenario that cannot be read honestly refuses to play: below half the authored size (a phone
    with a desktop-authored screen) the stage explains itself instead of running an illegible
    thumbnail. The rail strip above stays browsable; a mobile-variant build clears the bar alone. */
@@ -116,7 +148,16 @@ body.too-small .stage { cursor: default; }
 .cap-bottom { padding: 12px 4px 0; min-height: 42px; display: flex; align-items: baseline; gap: 16px; }
 .cap-bottom p { margin: 0; color: var(--muted); max-width: 72ch; }
 /* End of a scenario: the next one is offered where the eye already is, not back in the rail. */
-.cap-next { margin-left: auto; flex: 0 0 auto; }
+.cap-next { margin-left: auto; flex: 0 1 auto; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+/* The call to action is the one filled button in the caption: it is what the tour is for. */
+.cta {
+  display: inline-block; padding: 9px 15px; border-radius: var(--radius-xs);
+  background: var(--accent); color: #fff; text-decoration: none;
+  font-size: 14px; font-weight: 640; line-height: 1.2; white-space: nowrap;
+}
+.cta:hover { filter: brightness(1.07); }
+/* Click-through: what to do now, said where the eye is, beside the way out ("play it for me"). */
+.hint { color: var(--ink); font-size: 14px; font-weight: 560; }
 .link-next {
   border: 0; background: none; padding: 0; cursor: pointer;
   font: inherit; font-size: 14px; font-weight: 600; color: var(--accent);
@@ -185,6 +226,7 @@ body.too-small .stage { cursor: default; }
 }
 .menu-item:hover { background: var(--ground); }
 .menu-item.on { color: var(--accent); font-weight: 640; }
+.menu-item.share { border-top: 1px solid var(--line); border-radius: 0 0 var(--radius-xs) var(--radius-xs); margin-top: 4px; color: var(--muted); }
 
 /* Coarse pointers get the 44px minimum; a mouse keeps the tighter bar. This block lives AFTER the
    base rules it touches: a media query adds no specificity, so an equal-specificity rule later in
@@ -217,6 +259,10 @@ body.too-small .stage { cursor: default; }
 .card .t { font-weight: 600; font-size: 14px; display: flex; align-items: baseline; gap: 8px; }
 .card .b { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 .card .meta { display: block; color: var(--muted); font-size: 11.5px; font-weight: 500; margin-top: 6px; }
+/* A finished scenario carries a tick; the words beside it are for screen readers only. */
+.card .check { color: var(--accent); font-weight: 700; flex: 0 0 auto; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.rail-progress { margin: -6px 0 12px; color: var(--muted); font-size: 12.5px; }
 .card[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 /* Playing state is a pulsing dot (aria-hidden), appended by app.js: a bare CSS "● playing" string
    could not follow the catalog's language and truncated long card titles. */
@@ -249,6 +295,8 @@ body.too-small .stage { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
   .card .dot { animation: none; }
+  /* The beacon still marks the spot; it just does not move. */
+  .hotspot .beacon, .hotspot.nudge .beacon { animation: none; box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 30%, transparent), 0 2px 8px rgba(0,0,0,.3); }
 }
 [hidden] { display: none !important; }
 

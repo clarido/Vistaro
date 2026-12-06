@@ -78,6 +78,10 @@
     }
     return '';
   }
+  // The shell's own CTA reports on the window event every tour emits; count it like ours.
+  addEventListener('vistaro:tour', function (e) {
+    if (e && e.detail && e.detail.t === 'cta') send('cta');
+  });
   addEventListener('message', function (e) {
     var d = e && e.data;
     if (!d || d.source !== 'vistaro-tour') return;
@@ -146,7 +150,10 @@
       b.innerHTML = 'Made with <b>Vistaro</b>';
       document.body.appendChild(b);
     }
-    if (cfg.cta && /^https?:\/\//.test(cfg.cta.url)) {
+    // A tour shell that draws its own call to action (its catalog set one) says so in the chrome
+    // island baked into the page; a second, floating one would compete with it.
+    var shellCta = !!(window.__TOUR_CHROME__ && window.__TOUR_CHROME__.cta);
+    if (cfg.cta && /^https?:\/\//.test(cfg.cta.url) && !shellCta) {
       cta = document.createElement('a');
       cta.className = 'vst-cta';
       cta.href = cfg.cta.url;
