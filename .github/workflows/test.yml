@@ -4,8 +4,12 @@
 # test skips off macOS, and nothing there reaches the network beyond npm and the browser download.
 #
 # Two more jobs:
-# - release: a v* tag publishes the package to npm through trusted publishing (OIDC, no token).
-#   It waits for the suite, so a red build can never be published.
+# - release: publishes the package to npm through trusted publishing (OIDC, no token), and waits for
+#   the suite, so a red build can never be published. scripts/should-publish.mjs decides: a v* tag
+#   publishes its version (npm run release); a push to main publishes when package.json carries a
+#   version newer than npm's, then tags it -- so bumping the version in a commit is the release. A
+#   main push that keeps the version publishes nothing, and main leaves a version that already has
+#   its v* tag to that tag's own run.
 # - deploy-website: every push to main (and "Run workflow" on main, workflow_dispatch) rsyncs
 #   vistaro.dev to the VPS as the restricted vistaro-deploy user (secret VISTARO_DEPLOY_KEY).
 #   Every push, not only website/ changes: the site's videos and tours are built from demo/,
@@ -30,11 +34,11 @@ jobs:
   # read as guarding it. GitHub orders jobs by `needs:`, not by position in the file.
   release:
     needs: test
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04   # pinned: ubuntu-latest became 26.04, which Playwright's Chromium does not support yet (npm ci fails in postinstall)
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write   # the v<version> tag a main publish leaves behind
       id-token: write   # trusted publishing + provenance
     steps:
       - uses: actions/checkout@v4
@@ -45,20 +49,28 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: npm
 
-      - name: Tag matches package.json version
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
-            exit 1
-          fi
+      # A tag must match package.json; main publishes only a version newer than npm's.
+      - name: Decide whether this push publishes
+        id: decide
+        run: node scripts/should-publish.mjs
 
       # prepublishOnly (tsc + docs:check) needs the dependencies, not the browser.
-      - run: npm ci
+      - name: Install
+        if: steps.decide.outputs.publish == 'true'
+        run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
-      - run: npm publish --access public
+      - name: Publish to npm
+        if: steps.decide.outputs.publish == 'true'
+        run: npm publish --access public
+
+      # A tag pushed with the job's own token starts no workflow run, so this cannot publish twice.
+      - name: Tag the published version
+        if: steps.decide.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+        run: |
+          git tag "v${{ steps.decide.outputs.version }}"
+          git push origin "v${{ steps.decide.outputs.version }}"
 
   deploy-website:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
