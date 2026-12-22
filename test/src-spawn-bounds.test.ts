@@ -51,7 +51,7 @@ const TIMEOUT_CONSTANT = /timeout:\s*[A-Z][A-Z0-9_]+/;
 // spawnSync at media/ffmpeg.ts:25, execFileSync at media/tts.ts:61, spawnSync at reset.ts:36. A
 // 4th sync child must carry `timeout: A_CONSTANT` and join this list (rule 8 to widen).
 // media/ffmpeg.ts holds two: the encode (FFMPEG_TIMEOUT_MS) and the binary fetch (FFMPEG_FETCH_TIMEOUT_MS).
-const KNOWN_SITES = ['media/ffmpeg.ts', 'media/ffmpeg.ts', 'media/tts.ts', 'reset.ts'];
+const KNOWN_SITES = ['browser.ts', 'media/ffmpeg.ts', 'media/ffmpeg.ts', 'media/tts.ts', 'reset.ts'];
 
 // Planted-snippet openers, assembled so this file's own text never contains a raw call site.
 const SPAWN_SYNC_NAME = ['spawn', 'Sync'].join('');

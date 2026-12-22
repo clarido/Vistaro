@@ -16,6 +16,10 @@ const root = path.resolve(__dirname, '..');
  * browser revision will not match. src/browser.ts guards the one launch seam with a version-matched
  * fix command; these tests pin that contract.
  *
+ * Vistaro installs no browser (JF, 2026-12-21): without Playwright's build it runs one already on the
+ * machine. The missing-engine cases therefore set VISTARO_BROWSER=playwright, which allows no other;
+ * the last tests cover the fallback itself.
+ *
  * The absent-engine cases must run in CHILD processes: playwright resolves PLAYWRIGHT_BROWSERS_PATH
  * once, at import time (verified on 1.58.2), so flipping the env var inside a process that has
  * already imported src/browser.ts (and with it playwright) is ignored -- the "absent" probe would
@@ -58,27 +62,6 @@ function partialBrowsersRoot(keep: 'chromium' | 'shell'): string {
     return partial;
 }
 
-test('chromiumMissingMessage(): null when the engine is installed', async () => {
-    const { chromiumMissingMessage } = await import('../src/browser');
-    assert.equal(chromiumMissingMessage(), null);
-});
-
-test('chromiumMissingMessage(): the versioned fix command when the engine is absent', () => {
-    const empty = emptyBrowsersDir();
-    try {
-        // Fresh node + tsx, so playwright meets PLAYWRIGHT_BROWSERS_PATH at import time.
-        const probe = `const m = require(${JSON.stringify(path.join(root, 'src', 'browser'))}).chromiumMissingMessage(); process.stdout.write(m === null ? 'null' : m);`;
-        const res = spawnSync(process.execPath, ['--import', 'tsx', '-e', probe], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: empty } });
-        assertRan(res, ['-e', '<chromiumMissingMessage probe>']);
-        assert.equal(res.status, 0, `the probe itself failed: ${res.stderr}`);
-        assert.notEqual(res.stdout, 'null', 'the engine is reported present under an empty PLAYWRIGHT_BROWSERS_PATH -- the absence simulation stopped simulating');
-        assert.match(res.stdout, /npx playwright@\d+\.\d+\.\d+ install chromium/);
-        assert.ok(res.stdout.includes(expectedCommand()), `the command is pinned to the installed playwright: expected "${expectedCommand()}" in "${res.stdout}"`);
-    } finally {
-        fs.rmSync(empty, { recursive: true, force: true });
-    }
-});
-
 test('a browser-driven CLI command fails with the versioned fix command when the engine is absent', () => {
     // The fixture must stay statically clean for the browser pass to run at all (check skips it
     // on timing/action errors): this test's oracle is the fix command ON STDERR, which only the
@@ -86,7 +69,7 @@ test('a browser-driven CLI command fails with the versioned fix command when the
     const empty = emptyBrowsersDir();
     try {
         const args = ['check', 'test/fixtures/basic'];
-        const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: empty } });
+        const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: empty, VISTARO_BROWSER: 'playwright' } });
         assertRan(res, args);
         assert.notEqual(res.status, 0, 'check must not succeed without the recording engine');
         assert.match(res.stderr, /npx playwright@\d+\.\d+\.\d+ install chromium/);
@@ -102,7 +85,7 @@ test('a partial install (full Chrome present, headless shell absent) still fails
     const partial = partialBrowsersRoot('chromium');
     try {
         const args = ['check', 'test/fixtures/basic'];
-        const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: partial } });
+        const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: partial, VISTARO_BROWSER: 'playwright' } });
         assertRan(res, args);
         assert.notEqual(res.status, 0, 'a Chrome-without-shell install cannot run the browser pass');
         assert.ok(res.stderr.includes(expectedCommand()), `stderr carries the versioned command, not the raw banner: ${res.stderr}`);
@@ -118,11 +101,94 @@ test('a shell-only install (what `install --only-shell` produces) still launches
     const partial = partialBrowsersRoot('shell');
     try {
         const args = ['check', 'test/fixtures/basic'];
-        const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: partial } });
+        const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: partial, VISTARO_BROWSER: 'playwright' } });
         assertRan(res, args);
         assert.equal(res.status, 0, `check must still run on a headless-shell-only install:\nstdout:${res.stdout}\nstderr:${res.stderr}`);
         assert.match(res.stdout, /static \+ browser check/, 'a real browser pass ran');
     } finally {
         fs.rmSync(partial, { recursive: true, force: true });
+    }
+});
+
+/** The first browser application on this machine, read from the disk and not from src/browser.ts:
+ *  asking the code under test would make a broken lookup skip these tests instead of failing them. */
+function installedApp(): string | undefined {
+    const at: Array<[string, string]> = process.platform === 'darwin'
+        ? [['Google Chrome', '/Applications/Google Chrome.app'], ['Microsoft Edge', '/Applications/Microsoft Edge.app'], ['Chromium', '/Applications/Chromium.app']]
+        : [['Google Chrome', '/opt/google/chrome/chrome'], ['Chromium', '/usr/bin/chromium']];
+    return at.find(([, file]) => fs.existsSync(file))?.[0];
+}
+
+/** Run `check` on the basic fixture under a staged browser folder and VISTARO_BROWSER. */
+function checkWith(browsers: string, choice: string | undefined) {
+    const args = ['check', 'test/fixtures/basic'];
+    const env: NodeJS.ProcessEnv = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers };
+    delete env.VISTARO_BROWSER;
+    if (choice !== undefined) env.VISTARO_BROWSER = choice;
+    const res = spawnSync(process.execPath, ['--import', 'tsx', 'cli.ts', ...args], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env });
+    assertRan(res, args);
+    return res;
+}
+
+test('another Playwright version\'s build is used when the matching one is absent', { timeout: 180000 }, () => {
+    // The real shell under a revision this Playwright does not look for: what a machine shared by
+    // several projects holds, and what used to stop with « run playwright install ».
+    const partial = partialBrowsersRoot('shell');
+    try {
+        const [dir] = fs.readdirSync(partial);
+        fs.renameSync(path.join(partial, dir), path.join(partial, 'chromium_headless_shell-9999'));
+        const res = checkWith(partial, undefined);
+        assert.equal(res.status, 0, `stdout:${res.stdout}\nstderr:${res.stderr}`);
+        assert.match(res.stdout, /static \+ browser check/, 'a real browser pass ran');
+        assert.match(res.stderr, /Using Playwright's Chromium build 9999/, 'the substitution is said, on stderr');
+    } finally {
+        fs.rmSync(partial, { recursive: true, force: true });
+    }
+});
+
+test('an installed Chrome, Edge or Chromium is enough: nothing is downloaded', { timeout: 180000 }, (t) => {
+    const installed = installedApp();
+    if (!installed) return t.skip('no Chrome, Edge or Chromium application on this machine');
+    const empty = emptyBrowsersDir();
+    try {
+        const res = checkWith(empty, undefined);
+        assert.equal(res.status, 0, `stdout:${res.stdout}\nstderr:${res.stderr}`);
+        assert.match(res.stdout, /static \+ browser check/, 'a real browser pass ran');
+        assert.ok(res.stderr.includes(`Using ${installed} (`), `the substitution is said: ${res.stderr}`);
+        assert.deepEqual(fs.readdirSync(empty), [], 'no browser was downloaded');
+    } finally {
+        fs.rmSync(empty, { recursive: true, force: true });
+    }
+});
+
+test('VISTARO_BROWSER naming a browser that is not there says so instead of using another', () => {
+    const empty = emptyBrowsersDir();
+    try {
+        const res = checkWith(empty, '/no/such/browser');
+        assert.notEqual(res.status, 0);
+        assert.match(res.stderr, /VISTARO_BROWSER points at \/no\/such\/browser, which does not exist/);
+    } finally {
+        fs.rmSync(empty, { recursive: true, force: true });
+    }
+});
+
+test('the first recording fetches the recorder alone and leaves other projects\' browsers in place', { timeout: 180000 }, (t) => {
+    if (!installedApp()) return t.skip('no Chrome, Edge or Chromium application on this machine');
+    const folder = emptyBrowsersDir();
+    try {
+        // Another project's build, as Playwright marks one: its own cleanup would delete it.
+        fs.mkdirSync(path.join(folder, 'firefox-1'));
+        fs.writeFileSync(path.join(folder, 'firefox-1', 'INSTALLATION_COMPLETE'), '');
+        const probe = `require(${JSON.stringify(path.join(root, 'src', 'browser'))}).launchPage({ recordVideoDir: ${JSON.stringify(path.join(folder, 'video'))}, width: 320, height: 240 }).then(async (p) => { await p.page.waitForTimeout(500); await p.close(); });`; // a recording closed before its first frame never ends
+        const env: NodeJS.ProcessEnv = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: folder };
+        delete env.VISTARO_BROWSER;
+        const res = spawnSync(process.execPath, ['--import', 'tsx', '-e', probe], { cwd: root, encoding: 'utf8', timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL', env });
+        assertRan(res, ['-e', '<recorder probe>']);
+        assert.equal(res.status, 0, res.stderr);
+        assert.ok(fs.readdirSync(path.join(folder, 'video')).some((f) => f.endsWith('.webm')), 'a video was recorded');
+        const left = fs.readdirSync(folder).filter((f) => /^(chromium|firefox|webkit|ffmpeg)/.test(f)).map((f) => f.replace(/-\d+$/, '')).sort();
+        assert.deepEqual(left, ['ffmpeg', 'firefox'], 'only the recorder was added, and nothing was removed');
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true });
     }
 });

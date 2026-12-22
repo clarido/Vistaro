@@ -8,10 +8,11 @@ You are the LLM. You write the screen and the timeline yourself; the CLI needs *
 
 ```bash
 npm install --save-dev vistaro
-npx playwright install chromium
 ```
 
-Run the Chromium line even if the install seemed to fetch it: npm 12 and pnpm skip install scripts by default. A missing browser makes every browser-driven command stop with the exact command to run.
+**Vistaro installs no browser; it runs one the machine already has**: Playwright's matching Chromium build when present, else another Playwright Chromium, else Google Chrome, Microsoft Edge or Chromium. It says on stderr when it uses a substitute, and stops with the ways to fix it when there is none. The first video export fetches the small recorder Playwright needs (about 1 MB). Do not run `npx playwright install chromium` on a machine that has a browser.
+
+`VISTARO_BROWSER` overrides the choice: a path runs that browser and no other; `playwright` allows only Playwright's own build. Two browser versions can draw text slightly differently, so set `playwright` where pixels are compared across machines (`build-all --diff` in CI) and install that build there.
 
 Every command below is written `npx vistaro <command>`, the npm install. **In a clone of the repository, use `npx tsx cli.ts <command>` instead** (after `npm install` there). The generated [CLI reference](#cli-reference) and the hints the CLI prints use the npm form.
 

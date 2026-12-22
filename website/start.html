@@ -237,7 +237,7 @@
       <li id="need">
         <h2>What you need</h2>
         <ul class="checks">
-          <li><b>Node 20.6 or later</b> on macOS or Linux, and about 150 MB for Chromium. Windows is untested.</li>
+          <li><b>Node 20.6 or later</b> on macOS or Linux, and Google Chrome, Microsoft Edge or Chromium. Windows is untested.</li>
           <li><b>A coding agent</b>: Claude Code, OpenAI Codex or Google Antigravity.</li>
           <li><b>The project you want to demo</b>, open in that agent. A running app helps but is not required: the agent can work from your code or from screenshots.</li>
         </ul>
@@ -250,23 +250,20 @@
         <div class="codeblock">
           <div class="cb-bar"><span class="cb-dot"></span>in your project · recommended</div>
 <pre><span class="pr">$</span> npm install --save-dev vistaro
-<span class="pr">$</span> npx playwright install chromium    <span class="c"># one time: the browser Vistaro records with</span>
 <span class="pr">$</span> npx vistaro --help</pre>
         </div>
         <h3>Or once for the whole machine</h3>
         <div class="codeblock">
           <div class="cb-bar"><span class="cb-dot"></span>terminal</div>
 <pre><span class="pr">$</span> npm install -g vistaro
-<span class="pr">$</span> npx playwright install chromium
 <span class="pr">$</span> vistaro --help</pre>
         </div>
         <h3>Or try it without installing</h3>
         <div class="codeblock">
           <div class="cb-bar"><span class="cb-dot"></span>terminal</div>
-<pre><span class="pr">$</span> npx playwright install chromium
-<span class="pr">$</span> npx vistaro@latest init-config demo</pre>
+<pre><span class="pr">$</span> npx vistaro@latest init-config demo</pre>
         </div>
-        <p>Don't skip the Chromium line: recent npm versions and pnpm don't run install scripts, so it is what downloads the browser. If it's missing, Vistaro stops and prints the command to run. If an agent drives it, you can skip this whole step: the prompt below tells it to install.</p>
+        <p>Vistaro uses the browser you already have: Google Chrome, Microsoft Edge or Chromium. It doesn't download one. If an agent drives it, you can skip this whole step: the prompt below tells it to install.</p>
       </li>
 
       <li id="ask">
@@ -274,9 +271,9 @@
         <p>Open your project in your coding agent and paste this. Vistaro's manual (<code>AGENTS.md</code>) is written for agents, so this is all it needs.</p>
         <div class="codeblock">
           <div class="cb-bar"><span class="cb-dot"></span>the prompt
-            <button class="cb-copy" type="button" data-copy="Install vistaro as a dev dependency (npm install --save-dev vistaro, then npx playwright install chromium), read node_modules/vistaro/AGENTS.md, and create a product demo of my site.">Copy</button>
+            <button class="cb-copy" type="button" data-copy="Install vistaro as a dev dependency (npm install --save-dev vistaro), read node_modules/vistaro/AGENTS.md, and create a product demo of my site.">Copy</button>
           </div>
-<pre class="wrap">Install vistaro as a dev dependency (npm install --save-dev vistaro, then npx playwright install chromium), read node_modules/vistaro/AGENTS.md, and create a product demo of my site.</pre>
+<pre class="wrap">Install vistaro as a dev dependency (npm install --save-dev vistaro), read node_modules/vistaro/AGENTS.md, and create a product demo of my site.</pre>
         </div>
         <p>The agent writes two files, a screen that mirrors your UI and a timeline of steps, then checks them and looks at the frames, fixing whatever is off before it renders. You get a video with subtitles and a step-by-step help guide. <b>Review it like any other change</b>: read the diff, ask for a different wording or timing, and it renders again.</p>
       </li>
@@ -315,7 +312,6 @@
 <pre><span class="pr">$</span> git clone https://github.com/clarido/Vistaro.git vistaro
 <span class="pr">$</span> cd vistaro
 <span class="pr">$</span> npm install
-<span class="pr">$</span> npx playwright install chromium
 <span class="pr">$</span> npx tsx cli.ts --help</pre>
       </div>
     </section>
@@ -328,8 +324,8 @@
           <dd>The screen and the timeline disagree about an element. <code>check</code> names the step and the selector; ask your agent to fix it.</dd>
         </div>
         <div>
-          <dt>Chromium is not found</dt>
-          <dd>The install skipped the browser download. Run <code>npx playwright install chromium</code>.</dd>
+          <dt>No browser is found</dt>
+          <dd>Vistaro needs Google Chrome, Microsoft Edge or Chromium. Install one of them, or run <code>npx playwright install chromium</code> for a separate copy that only tools use.</dd>
         </div>
         <div>
           <dt>Anything else</dt>

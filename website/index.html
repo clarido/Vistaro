@@ -60,7 +60,7 @@
         { "@type": "Question", "name": "Is there a visual editor?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. npx vistaro studio opens a local visual editor over the timeline: a seekable live preview, click-to-pick targets, effect presets, drag-to-retime, and check and export buttons. It saves to the same vistaro.config.json your agent writes, and nothing leaves your machine." } },
         { "@type": "Question", "name": "Can it match our brand?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Name your accent colour, caption style, cursor colour, corner logo and opening and closing cards once, in the timeline or in one shared brand file, and every video, guide and tour wears them. Clicks can make a sound, a music bed you bring is ducked under the narration, and any video can be cut at 16:9, 1:1 or 9:16. All of it is opt-in." } },
         { "@type": "Question", "name": "Can we keep demos of unreleased features private?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, by default. Everything runs on your machine or in your own CI. Nothing is uploaded to us or anyone else." } },
-        { "@type": "Question", "name": "What do I need to run it?", "acceptedAnswer": { "@type": "Answer", "text": "Node 20.6 or later on macOS or Linux (Windows is untested). Your agent installs it with npm install --save-dev vistaro, then npx playwright install chromium for the browser used for recording (about 150 MB). ffmpeg is bundled. Narration is optional: OpenAI voices when a key is set, otherwise the macOS voice." } }
+        { "@type": "Question", "name": "What do I need to run it?", "acceptedAnswer": { "@type": "Answer", "text": "Node 20.6 or later on macOS or Linux (Windows is untested). Your agent installs it with npm install --save-dev vistaro. It records with the browser you already have: Google Chrome, Microsoft Edge or Chromium. ffmpeg is bundled. Narration is optional: OpenAI voices when a key is set, otherwise the macOS voice." } }
       ]
     }
   ]
@@ -719,9 +719,9 @@
           <li>
             <div class="codeblock">
               <div class="cb-bar"><span class="cb-dot"></span>the prompt
-                <button class="cb-copy" type="button" data-copy="Install vistaro as a dev dependency (npm install --save-dev vistaro, then npx playwright install chromium), read node_modules/vistaro/AGENTS.md, and create a product demo of the main screen of the app. Explore what vistaro offers and use the appropriate animations and transitions. Display a cursor as needed.">Copy</button>
+                <button class="cb-copy" type="button" data-copy="Install vistaro as a dev dependency (npm install --save-dev vistaro), read node_modules/vistaro/AGENTS.md, and create a product demo of the main screen of the app. Explore what vistaro offers and use the appropriate animations and transitions. Display a cursor as needed.">Copy</button>
               </div>
-<pre class="wrap">Install vistaro as a dev dependency (npm install --save-dev vistaro, then npx playwright install chromium), read node_modules/vistaro/AGENTS.md, and create a product demo of the main screen of the app. Explore what vistaro offers and use the appropriate animations and transitions. Display a cursor as needed.</pre>
+<pre class="wrap">Install vistaro as a dev dependency (npm install --save-dev vistaro), read node_modules/vistaro/AGENTS.md, and create a product demo of the main screen of the app. Explore what vistaro offers and use the appropriate animations and transitions. Display a cursor as needed.</pre>
             </div>
             <p>The agent writes the two files under <b>The source</b>, checks them, and renders the demo.</p>
           </li>
@@ -843,7 +843,7 @@
           <p>One prompt in your coding agent (Claude Code, OpenAI Codex or Google Antigravity), from your project. The agent installs Vistaro, reads its manual and takes it from there.</p>
           <div class="codeblock">
             <div class="cb-bar"><span class="cb-dot"></span>the prompt</div>
-<pre class="wrap">Install vistaro as a dev dependency (npm install --save-dev vistaro, then npx playwright install chromium), read node_modules/vistaro/AGENTS.md, and create a product demo of my site.</pre>
+<pre class="wrap">Install vistaro as a dev dependency (npm install --save-dev vistaro), read node_modules/vistaro/AGENTS.md, and create a product demo of my site.</pre>
           </div>
           <!-- TODO: add the time to a first demo here once it has been measured -->
           <p class="fine">The agent installs it with <code>npm install --save-dev vistaro</code>; <a class="inline-link" href="start.html#install">Get started</a> has the details. Needs Node 20.6 or later.</p>
@@ -948,7 +948,7 @@ tour-out/           <span class="c">the tour</span></pre>
       </details>
       <details>
         <summary>What do I need to run it?</summary>
-        <div class="a">Node 20.6 or later on macOS or Linux (Windows is untested). Your agent installs it with <code>npm install --save-dev vistaro</code>, then <code>npx playwright install chromium</code> for the browser used for recording (about 150 MB). ffmpeg is bundled. Narration is optional: OpenAI voices when a key is set, otherwise the macOS voice.</div>
+        <div class="a">Node 20.6 or later on macOS or Linux (Windows is untested). Your agent installs it with <code>npm install --save-dev vistaro</code>. It records with the browser you already have: Google Chrome, Microsoft Edge or Chromium. ffmpeg is bundled. Narration is optional: OpenAI voices when a key is set, otherwise the macOS voice.</div>
       </details>
     </div>
   </div>

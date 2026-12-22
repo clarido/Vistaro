@@ -1,7 +1,9 @@
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
+import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { runtimeSource } from './engine/inject';
@@ -96,54 +98,146 @@ async function newContext(browser: Browser, opts: LaunchOptions): Promise<{ cont
 }
 
 /**
- * The failure message for a missing recording engine, its fix command pinned at runtime to the
- * installed playwright (never hardcoded): `npm install` does NOT download Chromium -- that is
- * Playwright's own one-time `install` step -- and an unversioned `npx playwright install` can
- * resolve a different major whose browser revision will not match this CLI's.
+ * Which browser to run, from `VISTARO_BROWSER`:
+ *   unset         Playwright's own build when it is installed, else a browser already on the machine;
+ *   `playwright`  Playwright's own build or nothing: the reproducible choice for CI and pixel diffs;
+ *   a path        that browser and no other.
  */
-function missingEngineMessage(): string {
+const browserChoice = () => (process.env.VISTARO_BROWSER ?? '').trim();
+
+/** `npx playwright@<installed version> install`: an unversioned one can resolve another release,
+ *  whose browser revision would not match. */
+function playwrightInstall(): string {
     let pinned = 'playwright';
     try {
         const version = JSON.parse(fs.readFileSync(require.resolve('playwright/package.json'), 'utf8')).version;
         if (typeof version === 'string' && version) pinned = `playwright@${version}`;
     } catch { /* unreadable: fall back to the unversioned command rather than a broken pin */ }
-    return `Chromium (the recording engine) is not installed; run this once: npx ${pinned} install chromium`;
+    return `npx ${pinned} install`;
 }
 
-/**
- * Is the full-Chrome binary installed? A STATUS probe (tests, and any future surface that wants
- * to show engine state) -- NOT a launch gate. `chromium.executablePath()` returns the FULL-Chrome
- * build's path without throwing when it is absent (verified on 1.58.2), but a channel-less
- * headless launch resolves a DIFFERENT binary, the headless shell, so this answers "is anything
- * installed" (null) rather than "will the launch succeed". Detection that must be right lives in
- * launchChromium, on Playwright's own throw, which knows the binary actually resolved.
- */
-export function chromiumMissingMessage(): string | null {
-    let executable: string | null = null;
-    try { executable = chromium.executablePath(); } catch { /* registry refused: treated as missing */ }
-    return executable !== null && fs.existsSync(executable) ? null : missingEngineMessage();
+function missingEngineMessage(): string {
+    if (browserChoice() === 'playwright') return `Playwright's own Chromium is not installed, and VISTARO_BROWSER=playwright allows no other; run this once: ${playwrightInstall()} chromium`;
+    return `No browser to work with: install Google Chrome, Microsoft Edge or Chromium, point VISTARO_BROWSER at one, or run this once: ${playwrightInstall()} chromium`;
 }
+
+export interface FoundBrowser { name: string; path: string }
+
+/** Chromium builds other Playwright versions left in the shared folder, newest first. */
+function otherPlaywrightBuilds(): FoundBrowser[] {
+    let own = '';
+    try { own = chromium.executablePath(); } catch { return []; }
+    const m = /^(.*?)[\\/]chromium-(\d+)[\\/](.*)$/.exec(own);
+    if (!m || !fs.existsSync(m[1])) return [];
+    const [, folder, ownRevision, inside] = m;
+    const found: Array<FoundBrowser & { revision: number; shell: boolean }> = [];
+    for (const dir of fs.readdirSync(folder)) {
+        const build = /^chromium(_headless_shell)?-(\d+)$/.exec(dir);
+        if (!build) continue;
+        const revision = Number(build[2]), shell = !!build[1];
+        if (!shell) {
+            const at = path.join(folder, dir, inside);
+            if (fs.existsSync(at)) found.push({ name: `Playwright's Chromium build ${revision}`, path: at, revision, shell });
+        } else if (build[2] !== ownRevision) {
+            // The shell's folder and file were renamed over the years, so look for either.
+            for (const sub of fs.readdirSync(path.join(folder, dir), { withFileTypes: true })) {
+                if (!sub.isDirectory()) continue;
+                const file = fs.readdirSync(path.join(folder, dir, sub.name)).find((f) => /^(chrome-headless-shell|headless_shell)(\.exe)?$/.test(f));
+                if (file) found.push({ name: `Playwright's Chromium build ${revision}`, path: path.join(folder, dir, sub.name, file), revision, shell });
+            }
+        }
+    }
+    return found.sort((a, b) => b.revision - a.revision || Number(b.shell) - Number(a.shell)).map(({ name, path: at }) => ({ name, path: at }));
+}
+
+/** Chrome, Edge or Chromium installed as an application. */
+function installedBrowsers(): FoundBrowser[] {
+    const list: Array<[string, string]> = [];
+    if (process.platform === 'darwin') {
+        for (const base of ['/Applications', path.join(os.homedir(), 'Applications')]) {
+            for (const app of ['Google Chrome', 'Microsoft Edge', 'Chromium']) list.push([app, path.join(base, `${app}.app`, 'Contents', 'MacOS', app)]);
+        }
+    } else if (process.platform === 'win32') {
+        for (const base of [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]) {
+            if (!base) continue;
+            list.push(['Google Chrome', path.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe')]);
+            list.push(['Microsoft Edge', path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe')]);
+        }
+    } else {
+        list.push(['Google Chrome', '/opt/google/chrome/chrome'], ['Google Chrome', '/usr/bin/google-chrome'], ['Chromium', '/usr/bin/chromium'],
+            ['Chromium', '/usr/bin/chromium-browser'], ['Chromium', '/snap/bin/chromium'], ['Microsoft Edge', '/opt/microsoft/msedge/msedge']);
+    }
+    return list.filter(([, at]) => fs.existsSync(at)).map(([name, at]) => ({ name, path: at }));
+}
+
+/** What a launch falls back to, in order, when Playwright's own build is not installed. */
+export function fallbackBrowsers(): FoundBrowser[] {
+    return browserChoice() ? [] : [...otherPlaywrightBuilds(), ...installedBrowsers()];
+}
+
+/** The fallback this process settled on, so one command looks once and says so once. */
+let settled: FoundBrowser | undefined;
+/** A fallback that cannot start must not hold the command for Playwright's three minutes. */
+const FALLBACK_LAUNCH_TIMEOUT_MS = 30000;
+
+const isMissingExecutable = (e: unknown) => /Executable doesn't exist/i.test(e instanceof Error ? e.message : String(e));
 
 /**
  * The one Chromium launch seam in the CLI. Every browser-driven entry point -- check, preview,
  * export, record, guide, filmstrip/verify, and the studio's in-process jobs -- reaches the engine
- * through here. A missing engine fails with the actionable message above instead of Playwright's
- * raw banner; the detection is the launch itself, deliberately not a pre-flight probe: the binary
- * a launch resolves depends on the options (full Chrome vs the headless shell), and a partial
- * install defeats any single-path probe in BOTH directions -- Chrome without the shell must
- * still fail with the fix command, and the shell without Chrome must still LAUNCH, which a
- * full-Chrome gate would falsely refuse. Playwright throws before spawning anything when the
- * resolved binary is absent; any other launch failure is real and rethrown untouched.
+ * through here. Vistaro downloads no browser: it runs Playwright's matching build when that is
+ * already installed, else the first browser on the machine that starts.
+ *
+ * Whether the matching build is there is decided by the launch itself, not by a probe: the binary a
+ * launch resolves depends on the options (full Chrome or the headless shell), so any single-path
+ * probe is wrong for a partial install. Playwright throws before spawning anything when the binary
+ * is absent; any other failure of its own build is real and rethrown untouched.
  */
 export async function launchChromium(options: Parameters<typeof chromium.launch>[0] = {}): Promise<Browser> {
-    try {
-        return await chromium.launch({ headless: true, ...options });
-    } catch (e) {
-        if (/Executable doesn't exist/i.test(e instanceof Error ? e.message : String(e))) {
-            throw new Error(missingEngineMessage());
-        }
-        throw e;
+    const base = { headless: true, ...options };
+    const choice = browserChoice();
+    if (choice && choice !== 'playwright') {
+        if (!fs.existsSync(choice)) throw new Error(`VISTARO_BROWSER points at ${choice}, which does not exist`);
+        return chromium.launch({ ...base, executablePath: choice });
     }
+    if (settled) return chromium.launch({ ...base, executablePath: settled.path });
+    try {
+        return await chromium.launch(base);
+    } catch (e) {
+        if (!isMissingExecutable(e)) throw e;
+    }
+    const failures: string[] = [];
+    for (const found of fallbackBrowsers()) {
+        try {
+            const browser = await chromium.launch({ timeout: FALLBACK_LAUNCH_TIMEOUT_MS, ...base, executablePath: found.path });
+            settled = found;
+            // On stderr: `check --json` and friends keep stdout for data.
+            console.error(`Using ${found.name} (${browser.version()}), already on this machine.`);
+            return browser;
+        } catch (e) {
+            failures.push(`${found.name}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`);
+        }
+    }
+    throw new Error(missingEngineMessage() + (failures.length ? `\nTried and failed to start:\n  ${failures.join('\n  ')}` : ''));
+}
+
+/** How long fetching the recording helper may take: one download of about 1 MB. */
+const RECORDER_FETCH_TIMEOUT_MS = 2 * 60 * 1000;
+
+/**
+ * Playwright records video through a small ffmpeg of its own, a separate file from the browser. A
+ * machine that has Chrome but never installed a Playwright browser lacks it, so the first recording
+ * fetches it, the way ensureFfmpeg fetches the encoder. The cleanup Playwright runs after an
+ * install is off: it deletes browsers other projects on the machine may still be using.
+ */
+function fetchRecorder(): void {
+    console.error('Fetching the small video recorder Playwright needs (about 1 MB, once)...');
+    const cli = path.join(path.dirname(require.resolve('playwright/package.json')), 'cli.js');
+    const env = { ...process.env, PLAYWRIGHT_SKIP_BROWSER_GC: '1' };
+    const r = spawnSync(process.execPath, [cli, 'install', 'ffmpeg'], { encoding: 'utf8', env, timeout: RECORDER_FETCH_TIMEOUT_MS });
+    if (r.status === 0) return;
+    const why = r.error ? r.error.message : r.signal ? `stopped by ${r.signal}` : (r.stderr || '').trim().split('\n').pop();
+    throw new Error(`the video recorder could not be downloaded (${why}): run this once, then retry: ${playwrightInstall()} ffmpeg`);
 }
 
 export async function launchPage(opts: LaunchOptions = {}): Promise<LaunchedPage> {
@@ -153,7 +247,15 @@ export async function launchPage(opts: LaunchOptions = {}): Promise<LaunchedPage
     let width = 0, height = 0;
     try {
         ({ context, width, height } = await newContext(browser, opts));
-        page = await context.newPage();
+        try {
+            page = await context.newPage();
+        } catch (e) {
+            if (!opts.recordVideoDir || !isMissingExecutable(e)) throw e;
+            await context.close().catch(() => {});
+            fetchRecorder();
+            ({ context, width, height } = await newContext(browser, opts));
+            page = await context.newPage();
+        }
     } catch (e) {
         await browser.close().catch(() => {});
         throw e;

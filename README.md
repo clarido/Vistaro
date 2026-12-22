@@ -53,11 +53,10 @@ In your project:
 
 ```bash
 npm install --save-dev vistaro
-npx playwright install chromium      # one time: the browser Vistaro records with
 npx vistaro --help
 ```
 
-Or once for the whole machine with `npm install -g vistaro` (then `vistaro --help`), or without installing anything with `npx vistaro@latest <command>`. Run the Chromium line in every case: npm 12 and pnpm skip install scripts by default, so the download usually does not happen on its own. If it is missing, the CLI stops and prints the command to run. The same npm skips ffmpeg's download too; the first `export` fetches it on its own before recording.
+Or once for the whole machine with `npm install -g vistaro` (then `vistaro --help`), or without installing anything with `npx vistaro@latest <command>`. Vistaro runs the Chromium-based browser you already have (Google Chrome, Microsoft Edge, Chromium, or a build Playwright left on the machine) and downloads none; without one, it stops and tells you what to do. npm 12 and pnpm skip ffmpeg's download at install time; the first `export` fetches it, and the small video recorder Playwright needs, on its own. `VISTARO_BROWSER` picks a specific browser: see [AGENTS.md](AGENTS.md#setup).
 
 Node >= 20.6, macOS or Linux (Windows is untested). The manual is installed with the package at `node_modules/vistaro/AGENTS.md`. Optional keys in `.env` or the environment: `OPENAI_API_KEY` (narration; falls back to macOS `say`), `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` (only for the standalone `extract` and `animate` commands).
 
@@ -66,7 +65,7 @@ Node >= 20.6, macOS or Linux (Windows is untested). The manual is installed with
 Open your project in Claude Code, Codex or Antigravity and paste this. The agent installs Vistaro if needed and learns the rest from its manual:
 
 ```text
-Install vistaro as a dev dependency (npm install --save-dev vistaro, then npx playwright install chromium), read node_modules/vistaro/AGENTS.md, and create a product demo of the main screen of the app. Explore what vistaro offers and use the appropriate animations and transitions. Display a cursor as needed.
+Install vistaro as a dev dependency (npm install --save-dev vistaro), read node_modules/vistaro/AGENTS.md, and create a product demo of the main screen of the app. Explore what vistaro offers and use the appropriate animations and transitions. Display a cursor as needed.
 ```
 
 It writes the screen and the timeline, checks them, looks at the frames, fixes what is off, and renders the video and the guide. Review the result like any other change.
@@ -77,7 +76,7 @@ From source, to contribute or to run unreleased code:
 git clone https://github.com/clarido/Vistaro.git
 cd Vistaro
 npm install
-npx playwright install chromium
+npx playwright install chromium      # only to run the test suite, which needs Playwright's exact build
 ```
 
 In a clone, every `npx vistaro` in this README is `npx tsx cli.ts` (the generated [CLI reference](#cli-reference) and the CLI's own hints print the npm form).

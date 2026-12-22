@@ -47,7 +47,7 @@
         { "@type": "Question", "name": "Existe-t-il un éditeur visuel ?", "acceptedAnswer": { "@type": "Answer", "text": "Oui. La commande npx vistaro studio ouvre un éditeur visuel local sur la chronologie : aperçu en direct où l'on peut se déplacer, cibles choisies au clic, effets prédéfinis, étapes déplacées à la souris, boutons de vérification et d'export. Il enregistre dans le même vistaro.config.json que votre agent écrit, et rien ne quitte votre machine." } },
         { "@type": "Question", "name": "Peut-on mettre les démos aux couleurs de notre marque ?", "acceptedAnswer": { "@type": "Answer", "text": "Oui. Votre couleur d'accent, le style des sous-titres, la couleur du curseur, un logo en coin et des cartons d'ouverture et de fin se déclarent une seule fois, dans la chronologie ou dans un fichier de marque partagé, et chaque vidéo, guide et visite les reprend. Les clics peuvent s'entendre, une musique que vous fournissez baisse sous la narration, et toute vidéo peut sortir en 16:9, 1:1 ou 9:16. Tout cela est facultatif." } },
         { "@type": "Question", "name": "Peut-on garder privées les démos de fonctionnalités pas encore lancées ?", "acceptedAnswer": { "@type": "Answer", "text": "Oui, par défaut. Tout tourne sur votre machine ou dans votre propre CI. Rien n'est envoyé chez nous ni chez qui que ce soit." } },
-        { "@type": "Question", "name": "Qu'est-ce qu'il faut pour le faire tourner ?", "acceptedAnswer": { "@type": "Answer", "text": "Node 20.6 ou plus récent sous macOS ou Linux (Windows n'est pas testé). Votre agent l'installe avec npm install --save-dev vistaro, puis npx playwright install chromium pour le navigateur qui sert à l'enregistrement (environ 150 Mo). ffmpeg est inclus. La narration est facultative : les voix d'OpenAI si une clé est définie, sinon la voix de macOS." } }
+        { "@type": "Question", "name": "Qu'est-ce qu'il faut pour le faire tourner ?", "acceptedAnswer": { "@type": "Answer", "text": "Node 20.6 ou plus récent sous macOS ou Linux (Windows n'est pas testé). Votre agent l'installe avec npm install --save-dev vistaro. Il enregistre avec le navigateur que vous avez déjà : Google Chrome, Microsoft Edge ou Chromium. ffmpeg est inclus. La narration est facultative : les voix d'OpenAI si une clé est définie, sinon la voix de macOS." } }
       ]
     }
   ]
@@ -710,9 +710,9 @@
           <li>
             <div class="codeblock">
               <div class="cb-bar"><span class="cb-dot"></span>le prompt
-                <button class="cb-copy" type="button" data-copy="Installez vistaro comme dépendance de développement (npm install --save-dev vistaro, puis npx playwright install chromium), lisez node_modules/vistaro/AGENTS.md et créez une démo produit de l'écran principal de l'application. Explorez ce que vistaro propose et utilisez les animations et les transitions appropriées. Affichez un curseur au besoin.">Copier</button>
+                <button class="cb-copy" type="button" data-copy="Installez vistaro comme dépendance de développement (npm install --save-dev vistaro), lisez node_modules/vistaro/AGENTS.md et créez une démo produit de l'écran principal de l'application. Explorez ce que vistaro propose et utilisez les animations et les transitions appropriées. Affichez un curseur au besoin.">Copier</button>
               </div>
-<pre class="wrap">Installez vistaro comme dépendance de développement (npm install --save-dev vistaro, puis npx playwright install chromium), lisez node_modules/vistaro/AGENTS.md et créez une démo produit de l'écran principal de l'application. Explorez ce que vistaro propose et utilisez les animations et les transitions appropriées. Affichez un curseur au besoin.</pre>
+<pre class="wrap">Installez vistaro comme dépendance de développement (npm install --save-dev vistaro), lisez node_modules/vistaro/AGENTS.md et créez une démo produit de l'écran principal de l'application. Explorez ce que vistaro propose et utilisez les animations et les transitions appropriées. Affichez un curseur au besoin.</pre>
             </div>
             <p>L'agent écrit les deux fichiers de l'onglet <b>La source</b>, les vérifie, puis fait le rendu de la démo.</p>
           </li>
@@ -834,7 +834,7 @@
           <p>Un seul prompt dans votre agent de code (Claude Code, OpenAI Codex ou Google Antigravity), depuis votre projet. L'agent installe Vistaro, lit son manuel et s'occupe du reste.</p>
           <div class="codeblock">
             <div class="cb-bar"><span class="cb-dot"></span>le prompt</div>
-<pre class="wrap">Installez vistaro comme dépendance de développement (npm install --save-dev vistaro, puis npx playwright install chromium), lisez node_modules/vistaro/AGENTS.md et créez une démo produit de mon site.</pre>
+<pre class="wrap">Installez vistaro comme dépendance de développement (npm install --save-dev vistaro), lisez node_modules/vistaro/AGENTS.md et créez une démo produit de mon site.</pre>
           </div>
           <!-- TODO: add the time to a first demo here once it has been measured -->
           <p class="fine">L'agent l'installe avec <code>npm install --save-dev vistaro</code>&nbsp;; <a class="inline-link" href="start.html#install">Commencer</a> donne les détails. Node 20.6 ou plus récent est requis.</p>
@@ -939,7 +939,7 @@ tour-out/           <span class="c">la visite</span></pre>
       </details>
       <details>
         <summary>Qu'est-ce qu'il faut pour le faire tourner&nbsp;?</summary>
-        <div class="a">Node 20.6 ou plus récent sous macOS ou Linux (Windows n'est pas testé). Votre agent l'installe avec <code>npm install --save-dev vistaro</code>, puis <code>npx playwright install chromium</code> pour le navigateur qui sert à l'enregistrement (environ 150&nbsp;Mo). ffmpeg est inclus. La narration est facultative&nbsp;: les voix d'OpenAI si une clé est définie, sinon la voix de macOS.</div>
+        <div class="a">Node 20.6 ou plus récent sous macOS ou Linux (Windows n'est pas testé). Votre agent l'installe avec <code>npm install --save-dev vistaro</code>. Il enregistre avec le navigateur que vous avez déjà&nbsp;: Google Chrome, Microsoft Edge ou Chromium. ffmpeg est inclus. La narration est facultative&nbsp;: les voix d'OpenAI si une clé est définie, sinon la voix de macOS.</div>
       </details>
     </div>
   </div>
